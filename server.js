@@ -25,7 +25,7 @@ const mailTransporter = (process.env.MAIL_HOST && process.env.MAIL_USER && proce
     })
   : null;
 
-async function enviarCorreoVerificacion({ to, nombre, codigo }) {
+async function enviarCorreo({ to, nombre, asunto, htmlContent, textContent }) {
   if (process.env.BREVO_API_KEY) {
     const senderEmail = process.env.MAIL_USER || 'whatsappdistribuido2569@gmail.com';
     const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
@@ -41,8 +41,8 @@ async function enviarCorreoVerificacion({ to, nombre, codigo }) {
           email: senderEmail
         },
         to: [{ email: to, name: nombre }],
-        subject: 'Código de verificación - WhatsApp ITP Web',
-        htmlContent: `<p>Hola <strong>${nombre}</strong>,</p><p>Tu código de verificación es: <strong>${codigo}</strong></p>`
+        subject: asunto,
+        htmlContent
       })
     });
 
@@ -63,8 +63,8 @@ async function enviarCorreoVerificacion({ to, nombre, codigo }) {
       body: JSON.stringify({
         from: process.env.MAIL_FROM || 'WhatsApp ITP Web <onboarding@resend.dev>',
         to: [to],
-        subject: 'Código de verificación - WhatsApp ITP Web',
-        html: `<p>Hola <strong>${nombre}</strong>,</p><p>Tu código de verificación es: <strong>${codigo}</strong></p>`
+        subject: asunto,
+        html: htmlContent
       })
     });
 
@@ -80,8 +80,8 @@ async function enviarCorreoVerificacion({ to, nombre, codigo }) {
       mailTransporter.sendMail({
         from: process.env.MAIL_FROM || process.env.MAIL_USER,
         to,
-        subject: 'Código de verificación - WhatsApp ITP Web',
-        text: `Hola ${nombre}, tu código de verificación es: ${codigo}`
+        subject: asunto,
+        text: textContent
       }),
       new Promise((_, reject) =>
         setTimeout(() => reject(new Error('Tiempo de espera de correo agotado')), 4000)
@@ -93,9 +93,29 @@ async function enviarCorreoVerificacion({ to, nombre, codigo }) {
   throw new Error('No hay servicio de correo configurado');
 }
 
+async function enviarCorreoVerificacion({ to, nombre, codigo }) {
+  return enviarCorreo({
+    to,
+    nombre,
+    asunto: 'Código de verificación - WhatsApp ITP Web',
+    htmlContent: `<p>Hola <strong>${nombre}</strong>,</p><p>Tu código de verificación es: <strong>${codigo}</strong></p>`,
+    textContent: `Hola ${nombre}, tu código de verificación es: ${codigo}`
+  });
+}
+
+async function enviarCorreoRecuperacion({ to, nombre, codigo }) {
+  return enviarCorreo({
+    to,
+    nombre,
+    asunto: 'Recuperación de contraseña - WhatsApp ITP Web',
+    htmlContent: `<p>Hola <strong>${nombre}</strong>,</p><p>Recibimos una solicitud para restablecer tu contraseña. Tu código de recuperación (válido por 15 minutos) es: <strong>${codigo}</strong></p><p>Si no solicitaste este cambio, ignora este mensaje.</p>`,
+    textContent: `Hola ${nombre}, tu código de recuperación de contraseña (válido por 15 minutos) es: ${codigo}`
+  });
+}
+
 // --- CIFRADO AES-256-GCM PARA MENSAJES Y ARCHIVOS (IMÁGENES, AUDIOS, DOCS) ---
 const ENC_SECRET = process.env.CHAT_ENCRYPTION_KEY || 'whatsapp-itp-web-clave-dev-cambiar-en-prod';
-const ENC_KEY = crypto.createHash('sha256').update(String(ENC_SECRET)).digest(); // 32 bytes
+const ENC_KEY = crypto.createHash('sha256').update(String(ENC_SECRET)).digest();
 const ENC_PREFIX = 'enc:v1:';
 const ENC_DIR = path.join(__dirname, 'storage_encrypted');
 const META_PATH = path.join(ENC_DIR, 'media_meta.json');
@@ -161,7 +181,6 @@ function cifrarBufferArchivo(plainBuffer) {
   const encrypted = Buffer.concat([cipher.update(plainBuffer), cipher.final()]);
   const authTag = cipher.getAuthTag();
 
-  // Formato binario: [12 bytes IV][16 bytes AuthTag][N bytes ciphertext]
   return Buffer.concat([iv, authTag, encrypted]);
 }
 
@@ -243,6 +262,8 @@ async function verificarEsquemaBD() {
     try { await db.query('ALTER TABLE usuarios ADD COLUMN foto_url VARCHAR(255) NULL'); } catch (_) {}
     try { await db.query("ALTER TABLE usuarios ADD COLUMN descripcion VARCHAR(150) DEFAULT '¡Hola! Estoy usando WhatsApp ITP Web.'"); } catch (_) {}
     try { await db.query('ALTER TABLE usuarios ADD UNIQUE INDEX idx_nombre_unico (nombre)'); } catch (_) {}
+    try { await db.query('ALTER TABLE usuarios ADD COLUMN reset_codigo VARCHAR(10) NULL'); } catch (_) {}
+    try { await db.query('ALTER TABLE usuarios ADD COLUMN reset_expira_en DATETIME NULL'); } catch (_) {}
     try { await db.query('ALTER TABLE chat_miembros ADD COLUMN ultimo_leido_id INT DEFAULT 0'); } catch (_) {}
     try { await db.query('ALTER TABLE mensajes ADD COLUMN leido BOOLEAN DEFAULT FALSE'); } catch (_) {}
     try { await db.query('ALTER TABLE mensajes ADD COLUMN respuesta_a_id INT NULL'); } catch (_) {}
@@ -274,7 +295,6 @@ const storage = multer.diskStorage({
 const upload = multer({ storage });
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Endpoint para servir archivos, imágenes y audios descifrados bajo demanda
 app.get('/api/media/:encName', (req, res) => {
   const safeName = path.basename(req.params.encName || '');
   if (!safeName.endsWith('.enc')) {
@@ -487,6 +507,8 @@ app.post('/api/auth/verificar-codigo', async (req, res) => {
     if (rows.length > 0) {
       const usuario = rows[0];
       delete usuario.password_hash;
+      delete usuario.reset_codigo;
+      delete usuario.reset_expira_en;
       await db.query('UPDATE usuarios SET verificado = TRUE WHERE id = ?', [usuario.id]);
       const [[maxRow]] = await db.query('SELECT COALESCE(MAX(id), 0) AS maxId FROM mensajes WHERE chat_id = 1');
       await db.query(
@@ -497,6 +519,95 @@ app.post('/api/auth/verificar-codigo', async (req, res) => {
     } else {
       res.status(400).json({ error: 'Código de verificación incorrecto.' });
     }
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/auth/solicitar-recuperacion', async (req, res) => {
+  const correo = (req.body.correo || '').trim().toLowerCase();
+  if (!correo) {
+    return res.status(400).json({ error: 'Ingresa tu correo electrónico registrado.' });
+  }
+
+  const mensajeGenerico = 'Si el correo está registrado, enviamos un código de recuperación (válido por 15 minutos).';
+
+  try {
+    const [rows] = await db.query(
+      'SELECT id, nombre, correo FROM usuarios WHERE LOWER(correo) = ? LIMIT 1',
+      [correo]
+    );
+
+    if (rows.length === 0) {
+      return res.json({ status: 'ok', mensaje: mensajeGenerico });
+    }
+
+    const usuario = rows[0];
+    const codigo = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiraEn = new Date(Date.now() + 15 * 60 * 1000);
+
+    await db.query(
+      'UPDATE usuarios SET reset_codigo = ?, reset_expira_en = ? WHERE id = ?',
+      [codigo, expiraEn, usuario.id]
+    );
+
+    try {
+      await enviarCorreoRecuperacion({ to: usuario.correo, nombre: usuario.nombre, codigo });
+      return res.json({ status: 'ok', mensaje: mensajeGenerico });
+    } catch (mailErr) {
+      console.error('Error enviando correo de recuperación:', mailErr.message);
+      console.log(`🔑 [RESPALDO RECUPERACIÓN] Código para ${usuario.correo}: ${codigo}`);
+      return res.json({
+        status: 'ok',
+        codigoSimulado: codigo,
+        avisoCorreo: `No se pudo enviar el correo (${mailErr.message}). Usa este código:`
+      });
+    }
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/auth/restablecer-password', async (req, res) => {
+  const correo = (req.body.correo || '').trim().toLowerCase();
+  const codigo = (req.body.codigo || '').trim();
+  const nuevaPassword = req.body.nuevaPassword || '';
+
+  if (!correo || !codigo || !nuevaPassword) {
+    return res.status(400).json({ error: 'Completa el correo, el código y tu nueva contraseña.' });
+  }
+
+  if (!passwordCumplePolitica(nuevaPassword)) {
+    return res.status(400).json({
+      error: 'La contraseña debe tener al menos 8 caracteres e incluir letras, números y un carácter especial.'
+    });
+  }
+
+  try {
+    const [rows] = await db.query(
+      'SELECT id, reset_codigo, reset_expira_en FROM usuarios WHERE LOWER(correo) = ? LIMIT 1',
+      [correo]
+    );
+
+    if (rows.length === 0) {
+      return res.status(400).json({ error: 'Código inválido o correo no encontrado.' });
+    }
+
+    const usuario = rows[0];
+    const expirado = !usuario.reset_expira_en || new Date(usuario.reset_expira_en).getTime() < Date.now();
+
+    if (!usuario.reset_codigo || usuario.reset_codigo !== codigo || expirado) {
+      return res.status(400).json({ error: 'El código es incorrecto o ya expiró.' });
+    }
+
+    const nuevoHash = hashearPassword(nuevaPassword);
+
+    await db.query(
+      'UPDATE usuarios SET password_hash = ?, reset_codigo = NULL, reset_expira_en = NULL, verificado = TRUE WHERE id = ?',
+      [nuevoHash, usuario.id]
+    );
+
+    res.json({ status: 'ok', mensaje: 'Contraseña actualizada correctamente. Ya puedes continuar.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
