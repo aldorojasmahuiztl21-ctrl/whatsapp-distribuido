@@ -125,14 +125,13 @@ function evaluarSeguridadPassword(password) {
   };
 }
 
-function actualizarMedidorPassword() {
-  const input = document.getElementById('reg-password');
-  const container = document.getElementById('password-strength-container');
-  const textEl = document.getElementById('password-strength-text');
-  const rulesEl = document.getElementById('password-rules-hint');
-  if (!input || !container || !textEl) return;
+function pintarMedidorEnContenedor(password, containerId, textId, rulesId) {
+  const container = document.getElementById(containerId);
+  const textEl = document.getElementById(textId);
+  const rulesEl = document.getElementById(rulesId);
+  if (!container || !textEl) return;
 
-  const evalRes = evaluarSeguridadPassword(input.value);
+  const evalRes = evaluarSeguridadPassword(password);
   container.classList.remove('strength-baja', 'strength-media', 'strength-alta');
   container.classList.add(`strength-${evalRes.nivel}`);
   textEl.innerText = `Seguridad: ${evalRes.etiqueta}`;
@@ -150,13 +149,153 @@ function actualizarMedidorPassword() {
   }
 }
 
-function toggleVisibilidadPassword() {
+function actualizarMedidorPassword() {
   const input = document.getElementById('reg-password');
+  if (!input) return;
+  pintarMedidorEnContenedor(
+    input.value,
+    'password-strength-container',
+    'password-strength-text',
+    'password-rules-hint'
+  );
+}
+
+function actualizarMedidorRecuperacion() {
+  const input = document.getElementById('rec-nueva-password');
+  if (!input) return;
+  pintarMedidorEnContenedor(
+    input.value,
+    'rec-password-strength-container',
+    'rec-password-strength-text',
+    'rec-password-rules-hint'
+  );
+}
+
+function toggleVisibilidadPassword(inputId) {
+  const input = document.getElementById(inputId);
   if (!input) return;
   input.type = input.type === 'password' ? 'text' : 'password';
 }
 
-// --- AUTENTICACIÓN Y CIERRE DE SESIÓN ---
+// --- AUTENTICACIÓN, RECUPERACIÓN Y CIERRE DE SESIÓN ---
+
+function ocultarTodosLosPasosAuth() {
+  ['step-1', 'step-2', 'step-recuperar-1', 'step-recuperar-2'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  });
+  ['auth-error-1', 'auth-error-2', 'auth-error-rec-1', 'auth-error-rec-2', 'auth-success-rec'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.innerText = '';
+      el.style.display = 'none';
+    }
+  });
+}
+
+function abrirRecuperacionPassword() {
+  ocultarTodosLosPasosAuth();
+  const correoPrevio = document.getElementById('reg-correo').value.trim();
+  if (correoPrevio) {
+    document.getElementById('rec-correo').value = correoPrevio;
+  }
+  document.getElementById('step-recuperar-1').style.display = 'block';
+}
+
+function volverARegistro() {
+  ocultarTodosLosPasosAuth();
+  document.getElementById('step-1').style.display = 'block';
+}
+
+async function solicitarRecuperacionPassword() {
+  const correo = document.getElementById('rec-correo').value.trim();
+  const errorBox = document.getElementById('auth-error-rec-1');
+  errorBox.style.display = 'none';
+
+  if (!correo) {
+    errorBox.innerText = 'Ingresa tu correo electrónico registrado.';
+    errorBox.style.display = 'block';
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/auth/solicitar-recuperacion', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ correo })
+    });
+    const data = await res.json();
+
+    if (res.ok && data.status === 'ok') {
+      ocultarTodosLosPasosAuth();
+      document.getElementById('step-recuperar-2').style.display = 'block';
+      document.getElementById('rec-nueva-password').value = '';
+      document.getElementById('rec-codigo').value = '';
+      actualizarMedidorRecuperacion();
+
+      if (data.avisoCorreo && data.codigoSimulado) {
+        document.getElementById('rec-code-hint').innerText = `${data.avisoCorreo} ${data.codigoSimulado}`;
+      } else {
+        document.getElementById('rec-code-hint').innerText = data.mensaje || 'Ingresa el código enviado a tu correo y tu nueva contraseña.';
+      }
+    } else {
+      errorBox.innerText = data.error || 'No se pudo procesar la solicitud.';
+      errorBox.style.display = 'block';
+    }
+  } catch (err) {
+    errorBox.innerText = 'Error de conexión con el servidor.';
+    errorBox.style.display = 'block';
+  }
+}
+
+async function confirmarRestablecerPassword() {
+  const correo = document.getElementById('rec-correo').value.trim();
+  const codigo = document.getElementById('rec-codigo').value.trim();
+  const nuevaPassword = document.getElementById('rec-nueva-password').value;
+  const errorBox = document.getElementById('auth-error-rec-2');
+  const successBox = document.getElementById('auth-success-rec');
+  errorBox.style.display = 'none';
+  successBox.style.display = 'none';
+
+  if (!correo || !codigo || !nuevaPassword) {
+    errorBox.innerText = 'Completa el código y tu nueva contraseña.';
+    errorBox.style.display = 'block';
+    return;
+  }
+
+  const evalPass = evaluarSeguridadPassword(nuevaPassword);
+  if (!evalPass.cumpleObligatorios) {
+    errorBox.innerText = 'La contraseña debe tener al menos 8 caracteres e incluir letras, números y un carácter especial.';
+    errorBox.style.display = 'block';
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/auth/restablecer-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ correo, codigo, nuevaPassword })
+    });
+    const data = await res.json();
+
+    if (res.ok && data.status === 'ok') {
+      successBox.innerText = data.mensaje || 'Contraseña actualizada. Ahora ingresa con tu nueva contraseña.';
+      successBox.style.display = 'block';
+      document.getElementById('reg-correo').value = correo;
+      document.getElementById('reg-password').value = nuevaPassword;
+      actualizarMedidorPassword();
+      setTimeout(() => {
+        volverARegistro();
+      }, 1500);
+    } else {
+      errorBox.innerText = data.error || 'No se pudo restablecer la contraseña.';
+      errorBox.style.display = 'block';
+    }
+  } catch (err) {
+    errorBox.innerText = 'Error de conexión con el servidor.';
+    errorBox.style.display = 'block';
+  }
+}
 
 async function solicitarCodigo() {
   const nombre = document.getElementById('reg-nombre').value.trim();

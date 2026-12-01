@@ -1,122 +1,150 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>WhatsApp ITP Web</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-
-  <!-- MODAL DE AUTENTICACIÓN -->
+  <!-- MODAL INICIO / REGISTRO / RECUPERACIÓN -->
   <div id="auth-modal">
     <div class="auth-card">
-      <img src="logo.png" alt="Logo" class="auth-logo">
       <h2>WhatsApp ITP Web</h2>
 
       <div id="step-1">
-        <p>Introduce tu nombre, correo electrónico, teléfono y contraseña para comenzar.</p>
-        <input type="text" id="reg-nombre" placeholder="Nombre de usuario" class="auth-input">
-        <input type="email" id="reg-correo" placeholder="Correo electrónico (ej. usuario@gmail.com)" class="auth-input">
-        <input type="text" id="reg-telefono" placeholder="Teléfono (ej. 22212131602)" class="auth-input">
+        <p>Ingresa tus datos para iniciar sesión o crear tu cuenta.</p>
+        <input type="text" id="reg-nombre" placeholder="Nombre de usuario (ej. Aldo)" />
+        <input type="email" id="reg-correo" placeholder="Correo electrónico (ej. alumno@gmail.com)" />
+        <input type="tel" id="reg-telefono" placeholder="Teléfono (ej. +522221234567)" />
 
-        <div class="password-field-wrap">
-          <input type="password" id="reg-password" placeholder="Contraseña (mín. 8 car., letra, número y símbolo)" class="auth-input auth-password-input" oninput="actualizarMedidorPassword()">
-          <button type="button" class="toggle-pass-btn" onclick="toggleVisibilidadPassword()" title="Mostrar/ocultar contraseña">👁️</button>
+        <div class="password-input-row">
+          <input
+            type="password"
+            id="reg-password"
+            placeholder="Contraseña (mín. 8 caracteres, letra, número y símbolo)"
+            oninput="actualizarMedidorPassword()"
+          />
+          <button type="button" class="btn-toggle-pass" onclick="toggleVisibilidadPassword('reg-password')" title="Mostrar/ocultar">👁</button>
         </div>
 
-        <div id="password-strength-container" class="strength-container strength-baja">
-          <div class="strength-bars">
-            <span id="strength-bar-1" class="strength-bar"></span>
-            <span id="strength-bar-2" class="strength-bar"></span>
-            <span id="strength-bar-3" class="strength-bar"></span>
+        <div id="password-strength-container" class="password-strength strength-baja">
+          <div class="password-strength-bars">
+            <span></span><span></span><span></span><span></span>
           </div>
-          <div id="password-strength-text" class="strength-text">Seguridad: Baja</div>
-          <div id="password-rules-hint" class="strength-rules">Mínimo 8 caracteres, letras, números y carácter especial (!@#$...).</div>
+          <div class="password-strength-meta">
+            <span id="password-strength-text">Seguridad: Baja</span>
+            <span id="password-rules-hint">Falta: mín. 8 caracteres, letras, números, carácter especial.</span>
+          </div>
         </div>
 
+        <button class="btn-primary" onclick="solicitarCodigo()">Enviar código al correo</button>
+        <button type="button" class="btn-link" onclick="abrirRecuperacionPassword()">¿Olvidaste tu contraseña?</button>
         <div id="auth-error-1" class="auth-error"></div>
-        <button onclick="solicitarCodigo()" class="auth-btn">Continuar</button>
       </div>
 
       <div id="step-2" style="display:none;">
-        <p id="code-hint">Introduce el código de verificación enviado a tu correo:</p>
-        <input type="text" id="reg-codigo" placeholder="Código de 6 dígitos" class="auth-input">
+        <p id="code-hint">Ingresa el código de 6 dígitos enviado a tu correo.</p>
+        <input type="text" id="reg-codigo" placeholder="Código de 6 dígitos" maxlength="6" />
+        <button class="btn-primary" onclick="verificarCodigo()">Verificar y entrar</button>
+        <button type="button" class="btn-link" onclick="volverARegistro()">Volver</button>
         <div id="auth-error-2" class="auth-error"></div>
-        <button onclick="verificarCodigo()" class="auth-btn">Verificar e ingresar</button>
+      </div>
+
+      <div id="step-recuperar-1" style="display:none;">
+        <p>Ingresa tu correo electrónico registrado para recibir un código de recuperación.</p>
+        <input type="email" id="rec-correo" placeholder="Correo electrónico registrado" />
+        <button class="btn-primary" onclick="solicitarRecuperacionPassword()">Enviar código de recuperación</button>
+        <button type="button" class="btn-link" onclick="volverARegistro()">Volver a iniciar sesión</button>
+        <div id="auth-error-rec-1" class="auth-error"></div>
+      </div>
+
+      <div id="step-recuperar-2" style="display:none;">
+        <p id="rec-code-hint">Ingresa el código de 6 dígitos y tu nueva contraseña.</p>
+        <input type="text" id="rec-codigo" placeholder="Código de recuperación (6 dígitos)" maxlength="6" />
+
+        <div class="password-input-row">
+          <input
+            type="password"
+            id="rec-nueva-password"
+            placeholder="Nueva contraseña (mín. 8 caracteres, letra, número y símbolo)"
+            oninput="actualizarMedidorRecuperacion()"
+          />
+          <button type="button" class="btn-toggle-pass" onclick="toggleVisibilidadPassword('rec-nueva-password')" title="Mostrar/ocultar">👁</button>
+        </div>
+
+        <div id="rec-password-strength-container" class="password-strength strength-baja">
+          <div class="password-strength-bars">
+            <span></span><span></span><span></span><span></span>
+          </div>
+          <div class="password-strength-meta">
+            <span id="rec-password-strength-text">Seguridad: Baja</span>
+            <span id="rec-password-rules-hint">Falta: mín. 8 caracteres, letras, números, carácter especial.</span>
+          </div>
+        </div>
+
+        <button class="btn-primary" onclick="confirmarRestablecerPassword()">Guardar nueva contraseña</button>
+        <button type="button" class="btn-link" onclick="volverARegistro()">Cancelar</button>
+        <div id="auth-error-rec-2" class="auth-error"></div>
+        <div id="auth-success-rec" class="auth-success"></div>
       </div>
     </div>
   </div>
 
-  <!-- CONTENEDOR PRINCIPAL -->
-  <div id="app-container">
-
-    <!-- 1. BARRA LATERAL IZQUIERDA (NAVEGACIÓN) -->
-    <div id="nav-rail">
+  <!-- APP PRINCIPAL -->
+  <div class="app-shell">
+    <nav class="left-nav">
       <div class="nav-top">
-        <div id="tab-chats" class="nav-icon active" onclick="switchTab('chats')" title="Chats">
+        <div class="nav-icon active" id="tab-chats" title="Chats" onclick="switchTab('chats')">
           💬
           <span id="chats-total-badge" class="nav-badge hidden">0</span>
         </div>
-        <div id="tab-status" class="nav-icon" onclick="switchTab('status')" title="Estados">
+        <div class="nav-icon" id="tab-status" title="Estados" onclick="switchTab('status')">
           ⭕
           <span id="status-unread-dot" class="nav-dot hidden"></span>
         </div>
       </div>
-
       <div class="nav-bottom">
-        <div id="tab-profile" class="nav-icon" onclick="switchTab('profile')" title="Perfil">
-          <div id="user-avatar-mini" class="avatar-mini">U</div>
+        <div class="nav-icon" id="tab-profile" title="Perfil" onclick="switchTab('profile')">
+          <div id="user-avatar-mini" class="mini-avatar">U</div>
         </div>
+        <button class="nav-logout-btn" title="Cerrar sesión" onclick="cerrarSesion()">⎋</button>
       </div>
-    </div>
+    </nav>
 
-    <!-- 2. PANEL LATERAL (CHATS / ESTADOS / PERFIL) -->
-    <div id="side-panel">
-
-      <!-- PANEL DE CHATS -->
+    <aside class="side-panel">
       <div id="panel-chats" class="panel active">
         <div class="panel-header">
-          <div class="panel-title-group">
-            <img src="logo.png" alt="Logo" class="panel-header-logo">
+          <div class="panel-title-row">
             <h2>Chats</h2>
+            <span id="nodo-badge" class="node-badge">Nodo-5001</span>
           </div>
-          <div class="panel-actions">
-            <button class="icon-btn" onclick="abrirModalNuevoChat()" title="Nuevo chat">➕</button>
-          </div>
+          <button class="icon-btn" title="Nuevo chat privado" onclick="abrirModalNuevoChat()">＋</button>
         </div>
-
-        <div class="search-box">
-          <input type="text" id="buscar-chat-input" placeholder="Buscar un chat o iniciar uno nuevo" oninput="filtrarChatsLista()">
+        <div class="search-bar">
+          <input type="text" id="buscar-chat-input" placeholder="Buscar un chat o iniciar uno nuevo" oninput="filtrarChatsLista()" />
         </div>
-
         <div id="lista-chats" class="list-container"></div>
       </div>
 
-      <!-- PANEL DE ESTADOS -->
       <div id="panel-status" class="panel">
         <div class="panel-header">
           <h2>Estados</h2>
-          <div class="panel-actions">
-            <button class="icon-btn" onclick="abrirModalNuevoEstado()" title="Nuevo estado">➕</button>
-          </div>
+          <button class="icon-btn" title="Nuevo estado" onclick="abrirModalNuevoEstado()">＋</button>
         </div>
-
-        <div id="status-list" class="list-container"></div>
+        <div id="status-list" class="status-list-container"></div>
       </div>
 
-      <!-- PANEL DE PERFIL -->
       <div id="panel-profile" class="panel">
         <div class="panel-header">
           <h2>Perfil</h2>
         </div>
-
         <div class="profile-content">
-          <div class="profile-avatar-wrapper" onclick="document.getElementById('profilePhotoInput').click()" title="Cambiar foto de perfil">
-            <div id="profile-avatar-big" class="avatar-big">U</div>
+          <div class="profile-avatar-wrap" onclick="document.getElementById('profilePhotoInput').click()" title="Cambiar foto de perfil">
+            <div id="profile-avatar-big" class="big-avatar">U</div>
             <div class="profile-avatar-overlay">📷 Cambiar foto</div>
           </div>
-          <input type="file" id="profilePhotoInput" accept="image/*" style="display:none" onchange="subirFotoPerfil()">
+          <input type="file" id="profilePhotoInput" accept="image/*" style="display:none;" onchange="subirFotoPerfil()" />
 
           <div class="profile-field">
             <label>Tu nombre</label>
@@ -135,229 +163,218 @@
 
           <div class="profile-field">
             <label>Info. / Descripción</label>
-            <div class="profile-desc-row">
-              <input type="text" id="profile-desc-input" maxlength="150" placeholder="Escribe tu descripción...">
-              <button id="btn-save-desc" onclick="guardarDescripcionPerfil()" title="Guardar">✓</button>
+            <div class="desc-edit-row">
+              <input type="text" id="profile-desc-input" maxlength="150" placeholder="Escribe tu descripción" />
+              <button id="btn-save-desc" class="btn-mini-save" onclick="guardarDescripcionPerfil()">✓</button>
             </div>
           </div>
-
-          <button id="btn-logout" onclick="cerrarSesion()">Cerrar sesión</button>
         </div>
       </div>
+    </aside>
 
-    </div>
-
-    <!-- 3. ÁREA PRINCIPAL DE CHAT -->
-    <div id="chat-area">
-      <div id="chat-header">
+    <main class="chat-area">
+      <header class="chat-header">
         <div class="chat-header-left">
-          <button id="btn-back-chats" class="icon-btn mobile-back-btn" onclick="volverAChatsMovil()" title="Volver a chats">←</button>
-          <div id="chat-header-avatar" class="avatar">ITP</div>
+          <div id="chat-header-avatar" class="avatar">SO2</div>
           <div>
-            <div id="chat-header-nombre">Grupo ITP</div>
-            <div id="chat-header-sub">En línea</div>
+            <div id="chat-header-nombre" class="chat-title">Grupo ITP</div>
+            <div id="chat-header-sub" class="chat-subtitle">Multi-nodo Redis</div>
           </div>
         </div>
 
         <div class="chat-header-right">
-          <button class="icon-btn" onclick="toggleMenuTresPuntos(event)" title="Menú">⋮</button>
+          <button class="icon-btn" title="Más opciones" onclick="toggleMenuTresPuntos(event)">⋮</button>
           <div id="menu-dropdown" class="dropdown-menu">
             <div class="dropdown-item" onclick="accionInfoGrupo()">Info. del grupo</div>
-            <div class="dropdown-item" onclick="accionVerArchivos()">Archivos, enlaces y docs</div>
+            <div class="dropdown-item" onclick="accionVerArchivos()">Archivos y enlaces</div>
             <div class="dropdown-item danger" onclick="accionVaciarChat()">Vaciar chat</div>
           </div>
         </div>
-      </div>
+      </header>
 
-      <div id="chat-box"></div>
+      <div id="chat-box" class="chat-box"></div>
 
-      <!-- POPUP DE OPCIONES POR MENSAJE -->
-      <div id="msg-action-popup" class="msg-action-popup" onclick="event.stopPropagation()">
-        <button class="msg-action-btn" onclick="accionResponderPopup()">↩️ Responder</button>
-        <button class="msg-action-btn" onclick="accionReenviarPopup()">↪️ Reenviar</button>
-        <button class="msg-action-btn" onclick="accionCopiarPopup()">📋 Copiar</button>
-      </div>
-
-      <!-- VISTA PREVIA DE MENSAJE CITADO -->
       <div id="reply-preview-bar" class="reply-preview-bar" style="display:none;">
         <div class="reply-preview-content">
           <div id="reply-preview-sender" class="reply-preview-sender">Usuario</div>
           <div id="reply-preview-text" class="reply-preview-text">Mensaje citado</div>
         </div>
-        <button class="reply-preview-close" onclick="cancelarRespuesta()" title="Cancelar respuesta">✕</button>
+        <button type="button" class="reply-cancel-btn" onclick="cancelarRespuesta()" title="Cancelar respuesta">✕</button>
       </div>
 
-      <div id="input-area">
+      <div id="msg-action-popup" class="msg-action-popup" style="display:none;" onclick="event.stopPropagation()">
+        <button type="button" class="msg-action-item" onclick="accionResponderPopup()">↩ Responder</button>
+        <button type="button" class="msg-action-item" onclick="accionReenviarPopup()">↪ Reenviar</button>
+        <button type="button" class="msg-action-item" onclick="accionCopiarPopup()">📋 Copiar</button>
+      </div>
+
+      <footer class="chat-input-bar">
         <div id="emoji-picker" class="emoji-picker">
           <span onclick="insertarEmoji('😀')">😀</span>
           <span onclick="insertarEmoji('😂')">😂</span>
           <span onclick="insertarEmoji('😍')">😍</span>
-          <span onclick="insertarEmoji('👍')">👍</span>
           <span onclick="insertarEmoji('🔥')">🔥</span>
+          <span onclick="insertarEmoji('👍')">👍</span>
           <span onclick="insertarEmoji('🎉')">🎉</span>
-          <span onclick="insertarEmoji('❤️')">❤️</span>
           <span onclick="insertarEmoji('🙏')">🙏</span>
-          <span onclick="insertarEmoji('😎')">😎</span>
-          <span onclick="insertarEmoji('🤝')">🤝</span>
-          <span onclick="insertarEmoji('✅')">✅</span>
+          <span onclick="insertarEmoji('💻')">💻</span>
           <span onclick="insertarEmoji('🚀')">🚀</span>
+          <span onclick="insertarEmoji('⚽')">⚽</span>
+          <span onclick="insertarEmoji('❤️')">❤️</span>
+          <span onclick="insertarEmoji('😎')">😎</span>
         </div>
 
         <div id="normal-input-controls" class="input-controls-row">
-          <button class="icon-btn" onclick="toggleEmojiPicker(event)" title="Emojis">😊</button>
-          <button class="icon-btn" onclick="document.getElementById('fileInput').click()" title="Adjuntar archivo">📎</button>
-          <input type="file" id="fileInput" style="display:none" onchange="subirArchivo()">
-          <input type="text" id="mensaje" placeholder="Escribe un mensaje aquí..." onkeypress="if(event.key==='Enter') enviarMensaje()">
-          <button class="icon-btn" onclick="iniciarGrabacionAudio()" title="Grabar nota de voz">🎤</button>
-          <button id="btn-enviar" onclick="enviarMensaje()">Enviar</button>
+          <button class="icon-btn" title="Emojis" onclick="toggleEmojiPicker(event)">😊</button>
+          <button class="icon-btn" title="Adjuntar archivo" onclick="document.getElementById('fileInput').click()">📎</button>
+          <input type="file" id="fileInput" style="display:none;" onchange="subirArchivo()" />
+          <input
+            type="text"
+            id="mensaje"
+            placeholder="Escribe un mensaje"
+            onkeydown="if(event.key === 'Enter') enviarMensaje()"
+          />
+          <button class="icon-btn" title="Grabar nota de voz" onclick="iniciarGrabacionAudio()">🎤</button>
+          <button class="send-btn" title="Enviar" onclick="enviarMensaje()">➤</button>
         </div>
 
         <div id="recording-controls" class="recording-controls-row" style="display:none;">
-          <button class="icon-btn danger" onclick="cancelarGrabacionAudio()" title="Cancelar grabación">🗑️</button>
-          <div class="recording-indicator">
+          <button class="rec-cancel-btn" title="Cancelar grabación" onclick="cancelarGrabacionAudio()">🗑</button>
+          <div class="rec-status">
             <span class="rec-dot"></span>
             <span id="recording-timer">00:00</span>
-            <span class="rec-label">Grabando audio...</span>
           </div>
-          <button id="btn-enviar-audio" onclick="detenerYEnviarAudio()" title="Enviar audio">➤</button>
+          <button class="rec-send-btn" title="Enviar nota de voz" onclick="detenerYEnviarAudio()">➤</button>
         </div>
-      </div>
-    </div>
-
+      </footer>
+    </main>
   </div>
 
   <!-- VISOR DE ESTADOS -->
   <div id="status-viewer" class="status-viewer" style="display:none;">
     <div class="status-viewer-backdrop" onclick="cerrarVisorEstado()"></div>
-    <div class="status-viewer-card">
+    <div class="status-viewer-card" onclick="event.stopPropagation()">
       <div id="status-progress-wrapper" class="status-progress-wrapper"></div>
 
       <div class="status-viewer-header">
         <div class="status-viewer-user">
-          <div id="status-user-avatar" class="avatar-mini">U</div>
+          <div id="status-user-avatar" class="avatar">U</div>
           <div>
-            <div id="status-user-name">Usuario</div>
-            <div id="status-user-time">Hoy</div>
+            <div id="status-user-name" class="status-user-name">Usuario</div>
+            <div id="status-user-time" class="status-user-time">Hoy</div>
           </div>
         </div>
-        <button class="close-viewer-btn" onclick="cerrarVisorEstado()">✕</button>
+        <button class="status-close-btn" onclick="cerrarVisorEstado()">✕</button>
       </div>
 
-      <div class="status-nav-zones">
-        <div class="status-nav-left" onclick="estadoAnterior()" title="Estado anterior"></div>
-        <div class="status-nav-right" onclick="estadoSiguiente()" title="Siguiente estado"></div>
+      <div id="status-card-body" class="status-card-body">
+        <div class="status-nav-zone status-nav-prev" onclick="estadoAnterior()"></div>
+        <div class="status-nav-zone status-nav-next" onclick="estadoSiguiente()"></div>
       </div>
-
-      <div id="status-card-body" class="status-card-body"></div>
 
       <div id="status-views-bar" class="status-views-bar" style="display:none;" onclick="abrirModalVistasEstado()">
-        <span>👁️</span>
+        <span>👁</span>
         <span id="status-views-count">0 Vistas</span>
       </div>
 
       <div id="status-reply-bar" class="status-reply-bar">
-        <input type="text" id="status-reply-input" placeholder="Responder a este estado..." onkeypress="if(event.key==='Enter') enviarRespuestaEstado()">
+        <input
+          type="text"
+          id="status-reply-input"
+          placeholder="Responder..."
+          onkeydown="if(event.key === 'Enter') enviarRespuestaEstado()"
+        />
         <div class="status-quick-emojis">
-          <button onclick="enviarEmojiEstado('❤️')">❤️</button>
-          <button onclick="enviarEmojiEstado('😂')">😂</button>
-          <button onclick="enviarEmojiEstado('🔥')">🔥</button>
-          <button onclick="enviarEmojiEstado('👏')">👏</button>
+          <button type="button" onclick="enviarEmojiEstado('😂')">😂</button>
+          <button type="button" onclick="enviarEmojiEstado('😮')">😮</button>
+          <button type="button" onclick="enviarEmojiEstado('😍')">😍</button>
+          <button type="button" onclick="enviarEmojiEstado('😢')">😢</button>
+          <button type="button" onclick="enviarEmojiEstado('🙏')">🙏</button>
+          <button type="button" onclick="enviarEmojiEstado('🔥')">🔥</button>
+          <button type="button" onclick="enviarEmojiEstado('👏')">👏</button>
         </div>
-        <button id="btn-send-status-reply" onclick="enviarRespuestaEstado()">➤</button>
+        <button type="button" class="status-reply-send" onclick="enviarRespuestaEstado()">➤</button>
       </div>
     </div>
   </div>
 
-  <!-- MODAL NUEVO CHAT -->
+  <!-- MODALES -->
   <div id="modal-nuevo-chat" class="modal-backdrop">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>Nuevo chat</h3>
-        <button class="close-modal-btn" onclick="cerrarModal('modal-nuevo-chat')">✕</button>
+        <h3>Nuevo chat privado</h3>
+        <button class="close-btn" onclick="cerrarModal('modal-nuevo-chat')">✕</button>
       </div>
-      <input type="text" id="buscar-usuario-input" class="modal-search" placeholder="Buscar usuario registrado..." oninput="filtrarUsuariosModal()">
+      <input type="text" id="buscar-usuario-input" placeholder="Buscar por nombre o teléfono..." oninput="filtrarUsuariosModal()" />
       <div id="lista-usuarios-registrados" class="modal-list"></div>
     </div>
   </div>
 
-  <!-- MODAL REENVIAR MENSAJE -->
   <div id="modal-reenviar-chat" class="modal-backdrop">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>Reenviar mensaje a...</h3>
-        <button class="close-modal-btn" onclick="cerrarModal('modal-reenviar-chat')">✕</button>
+        <h3>Reenviar mensaje a</h3>
+        <button class="close-btn" onclick="cerrarModal('modal-reenviar-chat')">✕</button>
       </div>
       <div id="lista-chats-reenvio" class="modal-list"></div>
     </div>
   </div>
 
-  <!-- MODAL NUEVO ESTADO -->
   <div id="modal-nuevo-estado" class="modal-backdrop">
     <div class="modal-card">
       <div class="modal-header">
         <h3>Publicar estado</h3>
-        <button class="close-modal-btn" onclick="cerrarModal('modal-nuevo-estado')">✕</button>
+        <button class="close-btn" onclick="cerrarModal('modal-nuevo-estado')">✕</button>
       </div>
-      <textarea id="estado-texto-input" class="modal-textarea" placeholder="¿Qué quieres compartir hoy?"></textarea>
-
+      <textarea id="estado-texto-input" rows="3" placeholder="¿Qué estás pensando?"></textarea>
       <div class="color-picker-row">
-        <span>Color de fondo:</span>
-        <span class="color-dot selected" style="background:#005c4b" onclick="seleccionarColorEstado('#005c4b', this)"></span>
-        <span class="color-dot" style="background:#1d4ed8" onclick="seleccionarColorEstado('#1d4ed8', this)"></span>
-        <span class="color-dot" style="background:#7e22ce" onclick="seleccionarColorEstado('#7e22ce', this)"></span>
-        <span class="color-dot" style="background:#be123c" onclick="seleccionarColorEstado('#be123c', this)"></span>
-        <span class="color-dot" style="background:#b45309" onclick="seleccionarColorEstado('#b45309', this)"></span>
+        <span>Color:</span>
+        <div class="color-dot selected" style="background:#005c4b;" onclick="seleccionarColorEstado('#005c4b', this)"></div>
+        <div class="color-dot" style="background:#1d4ed8;" onclick="seleccionarColorEstado('#1d4ed8', this)"></div>
+        <div class="color-dot" style="background:#7e22ce;" onclick="seleccionarColorEstado('#7e22ce', this)"></div>
+        <div class="color-dot" style="background:#be123c;" onclick="seleccionarColorEstado('#be123c', this)"></div>
+        <div class="color-dot" style="background:#b45309;" onclick="seleccionarColorEstado('#b45309', this)"></div>
       </div>
-
-      <div class="modal-file-row">
-        <button class="secondary-btn" onclick="document.getElementById('statusFileInput').click()">📷 Imagen o Video</button>
-        <input type="file" id="statusFileInput" accept="image/*,video/*" style="display:none" onchange="mostrarNombreArchivoEstado()">
-        <span id="status-file-name" class="file-name-hint"></span>
+      <div class="status-file-row">
+        <button type="button" class="btn-secondary" onclick="document.getElementById('statusFileInput').click()">📷 Foto o Video</button>
+        <input type="file" id="statusFileInput" accept="image/*,video/*" style="display:none;" onchange="mostrarNombreArchivoEstado()" />
+        <span id="status-file-name"></span>
       </div>
-
-      <button class="auth-btn" onclick="publicarEstado()">Publicar estado</button>
+      <button class="btn-primary" onclick="publicarEstado()">Publicar estado</button>
     </div>
   </div>
 
-  <!-- MODAL INFO DEL GRUPO / CHAT -->
   <div id="modal-info-chat" class="modal-backdrop">
     <div class="modal-card">
       <div class="modal-header">
         <h3>Información del chat</h3>
-        <button class="close-modal-btn" onclick="cerrarModal('modal-info-chat')">✕</button>
+        <button class="close-btn" onclick="cerrarModal('modal-info-chat')">✕</button>
       </div>
-      <div id="info-chat-contenido" class="modal-body-scroll"></div>
+      <div id="info-chat-contenido"></div>
     </div>
   </div>
 
-  <!-- MODAL ARCHIVOS Y ENLACES -->
   <div id="modal-archivos-chat" class="modal-backdrop">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>Archivos, enlaces y docs</h3>
-        <button class="close-modal-btn" onclick="cerrarModal('modal-archivos-chat')">✕</button>
+        <h3>Archivos y enlaces</h3>
+        <button class="close-btn" onclick="cerrarModal('modal-archivos-chat')">✕</button>
       </div>
-      <div id="archivos-chat-contenido" class="modal-body-scroll"></div>
+      <div id="archivos-chat-contenido" class="modal-list"></div>
     </div>
   </div>
 
-  <!-- MODAL LISTA DE VISTAS DE ESTADO -->
   <div id="modal-lista-vistas" class="modal-backdrop">
     <div class="modal-card">
       <div class="modal-header">
         <h3>Visto por</h3>
-        <button class="close-modal-btn" onclick="cerrarModal('modal-lista-vistas')">✕</button>
+        <button class="close-btn" onclick="cerrarModal('modal-lista-vistas')">✕</button>
       </div>
-      <div id="lista-vistas-contenido" class="modal-body-scroll"></div>
+      <div id="lista-vistas-contenido" class="modal-list"></div>
     </div>
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="app.js"></script>
-  <script>
-    function volverAChatsMovil() {
-      document.getElementById('app-container')?.classList.remove('mobile-chat-open');
-    }
-  </script>
 </body>
 </html>
