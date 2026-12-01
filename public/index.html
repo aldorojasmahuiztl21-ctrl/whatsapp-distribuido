@@ -10,45 +10,24 @@
 
   <!-- MODAL DE AUTENTICACIÓN -->
   <div id="auth-modal">
-    <div class="auth-card" style="max-height:95vh;overflow-y:auto;max-width:calc(100vw - 24px);">
+    <div class="auth-card">
       <img src="logo.png" alt="Logo" class="auth-logo">
       <h2>WhatsApp ITP Web</h2>
 
       <div id="step-1">
-        <p id="auth-intro">Ingresa con tu correo y contraseña.</p>
+        <p>Introduce tu nombre, correo electrónico y teléfono para comenzar.</p>
         <input type="text" id="reg-nombre" placeholder="Nombre de usuario" class="auth-input">
         <input type="email" id="reg-correo" placeholder="Correo electrónico (ej. usuario@gmail.com)" class="auth-input">
         <input type="text" id="reg-telefono" placeholder="Teléfono (ej. 22212131602)" class="auth-input">
-        <input type="password" id="login-password" autocomplete="current-password" placeholder="Contraseña" class="auth-input">
         <div id="auth-error-1" class="auth-error"></div>
-        <button id="auth-submit" onclick="solicitarCodigo()" class="auth-btn">Ingresar</button>
-        <p><button class="secondary-btn" onclick="cambiarAuth('setup')">Crear o activar cuenta</button></p>
-        <p><button class="secondary-btn" onclick="cambiarAuth('recover')">Olvidé mi contraseña</button></p>
-        <p><button class="secondary-btn" onclick="cambiarAuth('login')">Ya tengo contraseña</button></p>
+        <button onclick="solicitarCodigo()" class="auth-btn">Continuar</button>
       </div>
 
       <div id="step-2" style="display:none;">
         <p id="code-hint">Introduce el código de verificación enviado a tu correo:</p>
         <input type="text" id="reg-codigo" placeholder="Código de 6 dígitos" class="auth-input">
         <div id="auth-error-2" class="auth-error"></div>
-        <button onclick="verificarCodigo()" class="auth-btn">Verificar código</button>
-        <button class="secondary-btn" onclick="cambiarAuth(authMode)">Volver</button>
-      </div>
-      <div id="step-keys" style="display:none;">
-        <p>Define una contraseña de al menos 12 caracteres.</p>
-        <input type="password" id="new-password" autocomplete="new-password" class="auth-input" placeholder="Nueva contraseña">
-        <input type="password" id="confirm-password" autocomplete="new-password" class="auth-input" placeholder="Confirma la contraseña">
-        <input type="password" id="recovery-key" autocomplete="off" class="auth-input" placeholder="Clave de recuperación guardada">
-        <div id="auth-error-keys" class="auth-error"></div>
-        <button id="complete-auth" class="auth-btn" onclick="completarCuenta()">Guardar contraseña</button>
-        <button class="secondary-btn" onclick="cambiarAuth(authMode)">Volver</button>
-      </div>
-      <div id="step-backup" style="display:none;">
-        <p>Guarda esta clave de recuperación en un lugar privado, fuera del navegador. Se necesita junto con acceso a tu correo si olvidas la contraseña.</p>
-        <code id="recovery-code-display" style="display:block;word-break:break-all;user-select:all;margin:16px 0;"></code>
-        <button class="auth-btn" onclick="descargarRecuperacion()">Descargar clave</button>
-        <p><label><input type="checkbox" id="backup-saved"> Ya guardé mi clave de recuperación.</label></p>
-        <button class="auth-btn" onclick="confirmarRespaldo()">Entrar al chat</button>
+        <button onclick="verificarCodigo()" class="auth-btn">Verificar e ingresar</button>
       </div>
     </div>
   </div>
@@ -101,7 +80,7 @@
       <!-- PANEL DE ESTADOS -->
       <div id="panel-status" class="panel">
         <div class="panel-header">
-          <h2>Estados</h2><small>Públicos para los usuarios · sin cifrado E2EE</small>
+          <h2>Estados</h2>
           <div class="panel-actions">
             <button class="icon-btn" onclick="abrirModalNuevoEstado()" title="Nuevo estado">➕</button>
           </div>
@@ -212,7 +191,7 @@
           <button class="icon-btn" onclick="toggleEmojiPicker(event)" title="Emojis">😊</button>
           <button class="icon-btn" onclick="document.getElementById('fileInput').click()" title="Adjuntar archivo">📎</button>
           <input type="file" id="fileInput" style="display:none" onchange="subirArchivo()">
-          <input type="text" id="mensaje" placeholder="Escribe un mensaje cifrado..." onkeypress="if(event.key==='Enter') enviarMensaje()">
+          <input type="text" id="mensaje" placeholder="Escribe un mensaje aquí..." onkeypress="if(event.key==='Enter') enviarMensaje()">
           <button class="icon-btn" onclick="iniciarGrabacionAudio()" title="Grabar nota de voz">🎤</button>
           <button id="btn-enviar" onclick="enviarMensaje()">Enviar</button>
         </div>

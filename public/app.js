@@ -41,23 +41,21 @@ function inicializarSocket() {
   if (!usuarioActual) return;
   if (socket) socket.disconnect();
 
-  socket = io({ withCredentials: true });
+  socket = io();
 
   socket.on('info_nodo', data => {
     const badge = document.getElementById('nodo-badge');
-    if (badge) badge.innerText = `${escaparHtml(data.nodo)}`;
+    if (badge) badge.innerText = `${data.nodo}`;
   });
 
-  socket.on('connect', () => socket.emit('join_chat', chatIdActual));
-  socket.on('connect_error', err => console.warn('Conexión: ' + err.message));
+  socket.emit('registrar_sesion', usuarioActual.id);
 
   socket.on('mensaje_recibido', async data => {
     const esChatAbierto = Number(data.chatId) === Number(chatIdActual);
     const esDeOtro = usuarioActual && Number(data.usuarioId) !== Number(usuarioActual.id);
 
     if (esChatAbierto) {
-      const opened = await abrirMensaje(data);
-      if (Number(data.chatId) === Number(chatIdActual)) renderizarMensaje(opened);
+      renderizarMensaje(data);
       if (esDeOtro && !document.hidden) {
         await marcarChatComoLeido(chatIdActual);
         return;
@@ -87,281 +85,110 @@ function inicializarSocket() {
   });
 }
 
-// Web Crypto; HTTPS (o localhost) requerido. Ninguna clave privada sale sin cifrar.
-const E2EE = (() => {
-  const enc = new TextEncoder(), dec = new TextDecoder();
-  const subtle = globalThis.crypto?.subtle;
-  const bytes = n => crypto.getRandomValues(new Uint8Array(n));
-  const hex = b => Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('');
-  const b64 = b => { let s = ''; for (const x of new Uint8Array(b)) s += String.fromCharCode(x); return btoa(s); };
-  const un64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-  let privateKeys = null, ownKeys = null, owner = null;
-  const publicCache = new Map(), blobs = new Map();
-  function available() { if (!subtle) throw new Error('Abre la aplicación mediante HTTPS o localhost para usar el cifrado.'); }
-  async function derived(password, salt) {
-    available();
-    const base = await subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
-    return subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 }, base, 256);
-  }
-  async function auth(password, email) {
-    // Separación de dominios: esta credencial NO permite descifrar la bóveda.
-    return hex(await derived(password, enc.encode('chat-auth-v1:' + email.trim().toLowerCase())));
-  }
-  async function seal(value, password) {
-    const salt = bytes(16), iv = bytes(12);
-    const key = await subtle.importKey('raw', await derived(password, salt), 'AES-GCM', false, ['encrypt']);
-    const data = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode('chat-vault-v1') }, key, enc.encode(JSON.stringify(value)));
-    return { v: 1, iterations: 600000, salt: b64(salt), iv: b64(iv), data: b64(data) };
-  }
-  async function open(vault, password) {
-    if (vault?.v !== 1 || vault.iterations !== 600000) throw new Error('Bóveda incompatible');
-    const key = await subtle.importKey('raw', await derived(password, un64(vault.salt)), 'AES-GCM', false, ['decrypt']);
-    return JSON.parse(dec.decode(await subtle.decrypt({ name: 'AES-GCM', iv: un64(vault.iv), additionalData: enc.encode('chat-vault-v1') }, key, un64(vault.data))));
-  }
-  async function generate() {
-    available();
-    const rsa = await subtle.generateKey({ name: 'RSA-OAEP', modulusLength: 3072, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['encrypt', 'decrypt']);
-    const sign = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-    return { enc: await subtle.exportKey('jwk', rsa.privateKey), sign: await subtle.exportKey('jwk', sign.privateKey), publicKeys: { enc: await subtle.exportKey('jwk', rsa.publicKey), sign: await subtle.exportKey('jwk', sign.publicKey) } };
-  }
-  async function fingerprint(keys) {
-    const { enc: r, sign: s } = keys;
-    return hex(await subtle.digest('SHA-256', enc.encode(JSON.stringify([r.kty, r.n, r.e, s.kty, s.crv, s.x, s.y]))));
-  }
-  async function pin(id, keys) {
-    const fp = await fingerprint(keys);
-    const name = `e2ee-pin:${owner}:${id}`;
-    const old = localStorage.getItem(name);
-    if (old && old !== fp) throw new Error(`La clave del usuario ${id} cambió. No se enviará ni abrirá el mensaje. Verifica su identidad fuera de este chat.`);
-    localStorage.setItem(name, fp);
-    return keys;
-  }
-  async function unlock(bundle, id) {
-    const rsa = await subtle.importKey('jwk', bundle.enc, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['decrypt']);
-    const sign = await subtle.importKey('jwk', bundle.sign, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
-    // Comprobar que el respaldo corresponde a las claves públicas.
-    const probe = bytes(32);
-    const pub = await subtle.importKey('jwk', bundle.publicKeys.enc, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
-    if (hex(await subtle.decrypt('RSA-OAEP', rsa, await subtle.encrypt('RSA-OAEP', pub, probe))) !== hex(probe)) throw new Error('Respaldo inconsistente');
-    const verify = await subtle.importKey('jwk', bundle.publicKeys.sign, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-    if (!await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, verify, await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, sign, probe), probe)) throw new Error('Respaldo inconsistente');
-    privateKeys = { enc: rsa, sign }; ownKeys = bundle.publicKeys; owner = id;
-    await pin(id, ownKeys);
-  }
-  async function publicFor(id) {
-    if (Number(id) === Number(owner)) return ownKeys;
-    if (!publicCache.has(id)) publicCache.set(id, await pin(id, await api(`/api/keys/${id}`)));
-    return publicCache.get(id);
-  }
-  async function encrypt(chatId, content) {
-    if (!privateKeys) throw new Error('Inicia sesión para desbloquear tus claves.');
-    const members = await api(`/api/chats/${chatId}/keys`);
-    const missing = members.filter(m => !m.keys);
-    if (missing.length) throw new Error('Falta activar el cifrado de: ' + missing.map(m => m.nombre).join(', '));
-    const aes = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
-    const raw = await subtle.exportKey('raw', aes), iv = bytes(12), keys = {};
-    const context = { chat: Number(chatId), sender: Number(owner), id: hex(bytes(16)) };
-    for (const member of members) {
-      await pin(member.id, member.keys);
-      const key = await subtle.importKey('jwk', member.keys.enc, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
-      keys[member.id] = b64(await subtle.encrypt('RSA-OAEP', key, raw));
-    }
-    const cipher = b64(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode(JSON.stringify(context)) }, aes, enc.encode(JSON.stringify(content))));
-    const e = { v: 1, context, iv: b64(iv), keys, cipher };
-    e.signature = b64(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKeys.sign, enc.encode(JSON.stringify(e))));
-    return e;
-  }
-  async function decrypt(e, chatId, senderId) {
-    if (e.v !== 1 || e.context.chat !== Number(chatId) || e.context.sender !== Number(senderId)) throw new Error('Contexto del mensaje inválido');
-    const keys = await publicFor(senderId);
-    const verify = await subtle.importKey('jwk', keys.sign, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-    const unsigned = { v: e.v, context: e.context, iv: e.iv, keys: e.keys, cipher: e.cipher };
-    if (!await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, verify, un64(e.signature), enc.encode(JSON.stringify(unsigned)))) throw new Error('Firma inválida');
-    if (!e.keys[owner]) throw new Error('Este mensaje es anterior a tu incorporación al chat');
-    const raw = await subtle.decrypt('RSA-OAEP', privateKeys.enc, un64(e.keys[owner]));
-    const aes = await subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
-    return JSON.parse(dec.decode(await subtle.decrypt({ name: 'AES-GCM', iv: un64(e.iv), additionalData: enc.encode(JSON.stringify(e.context)) }, aes, un64(e.cipher))));
-  }
-  async function upload(file) {
-    if (file.size > 25 * 1024 * 1024 - 16) throw new Error('El archivo supera los 25 MB');
-    const key = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
-    const iv = bytes(12);
-    const cipher = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: enc.encode('chat-file-v1') }, key, await file.arrayBuffer());
-    const form = new FormData(); form.append('file', new Blob([cipher], { type: 'application/octet-stream' }), 'encrypted.bin');
-    const result = await api('/api/upload', { method: 'POST', body: form });
-    return { url: result.url, key: b64(await subtle.exportKey('raw', key)), iv: b64(iv), name: file.name || 'Adjunto', type: file.type || 'application/octet-stream' };
-  }
-  async function download(file) {
-    if (!/^\/uploads\/[a-f0-9-]+\.bin$/.test(file.url)) throw new Error('Ruta de archivo inválida');
-    const cacheKey = file.url + ':' + file.key;
-    if (blobs.has(cacheKey)) return blobs.get(cacheKey);
-    const response = await fetch(file.url);
-    if (!response.ok) throw new Error('No se pudo descargar el adjunto');
-    const key = await subtle.importKey('raw', un64(file.key), 'AES-GCM', false, ['decrypt']);
-    const raw = await subtle.decrypt({ name: 'AES-GCM', iv: un64(file.iv), additionalData: enc.encode('chat-file-v1') }, key, await response.arrayBuffer());
-    // Nunca generar HTML/SVG ejecutable en un blob del mismo origen.
-    const type = /^(image\/(png|jpeg|gif|webp)|audio\/[\w.+-]+|video\/[\w.+-]+)(;.*)?$/.test(file.type) ? file.type : 'application/octet-stream';
-    const url = URL.createObjectURL(new Blob([raw], { type })); blobs.set(cacheKey, url); return url;
-  }
-  async function proof(value, bundle) {
-    const key = await subtle.importKey('jwk', bundle.sign, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
-    return b64(await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(JSON.stringify(value))));
-  }
-  function clear() { privateKeys = ownKeys = owner = null; publicCache.clear(); for (const url of blobs.values()) URL.revokeObjectURL(url); blobs.clear(); }
-  return { auth, seal, open, generate, fingerprint, unlock, encrypt, decrypt, upload, download, proof, clear, available, recovery: () => hex(bytes(32)) };
-})();
+// --- AUTENTICACIÓN Y CIERRE DE SESIÓN ---
 
-async function api(url, options = {}) {
-  const response = await fetch(url, options);
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || 'No se pudo completar la operación');
-  return data;
-}
-const post = (url, data) => api(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-let authMode = 'login', authGrant = null, recoveryVault = null, expectedPublicKeys = null;
-let pendingRecoveryCode = null, pendingUser = null;
-function cambiarAuth(mode) {
-  authMode = mode; authGrant = null;
-  document.getElementById('step-1').style.display = 'block';
-  document.getElementById('step-2').style.display = 'none';
-  document.getElementById('step-keys').style.display = 'none';
-  document.getElementById('reg-nombre').style.display = mode === 'setup' ? 'block' : 'none';
-  document.getElementById('reg-telefono').style.display = mode === 'setup' ? 'block' : 'none';
-  document.getElementById('login-password').style.display = mode === 'login' ? 'block' : 'none';
-  document.getElementById('auth-submit').textContent = mode === 'login' ? 'Ingresar' : 'Enviar código';
-  document.getElementById('auth-intro').textContent = mode === 'login' ? 'Ingresa con tu correo y contraseña.' : mode === 'setup' ? 'Crea tu cuenta o activa la contraseña de tu cuenta anterior.' : 'Recupera tu contraseña con tu correo y la clave de recuperación guardada. Sin esa clave no es posible recuperar el historial cifrado.';
-  document.getElementById('auth-error-1').style.display = 'none';
-}
-function authError(id, error) { const box = document.getElementById(id); box.textContent = error.message; box.style.display = 'block'; }
 async function solicitarCodigo() {
+  const nombre = document.getElementById('reg-nombre').value.trim();
+  const correo = document.getElementById('reg-correo').value.trim();
+  const telefono = document.getElementById('reg-telefono').value.trim();
+  const errorBox = document.getElementById('auth-error-1');
+  errorBox.style.display = 'none';
+
+  if (!nombre || !correo || !telefono) {
+    errorBox.innerText = 'Completa tu nombre, correo electrónico y teléfono.';
+    errorBox.style.display = 'block';
+    return;
+  }
+
   try {
-    E2EE.available();
-    const correo = document.getElementById('reg-correo').value.trim().toLowerCase();
-    if (authMode === 'login') {
-      const password = document.getElementById('login-password').value;
-      const data = await post('/api/auth/login', { correo, authSecret: await E2EE.auth(password, correo) });
-      const bundle = await E2EE.open(data.vault, password);
-      if (await E2EE.fingerprint(bundle.publicKeys) !== await E2EE.fingerprint(data.publicKeys)) throw new Error('Las claves del servidor no coinciden con tu respaldo');
-      await E2EE.unlock(bundle, data.usuario.id);
-      document.getElementById('login-password').value = '';
-      await entrar(data.usuario);
-      return;
-    }
-    const data = await post('/api/auth/solicitar-codigo', { mode: authMode, correo, nombre: document.getElementById('reg-nombre').value.trim(), telefono: document.getElementById('reg-telefono').value.trim() });
-    document.getElementById('step-1').style.display = 'none';
-    document.getElementById('step-2').style.display = 'block';
-    document.getElementById('code-hint').textContent = data.mensaje;
-  } catch (err) { authError('auth-error-1', err); }
-}
-async function verificarCodigo() {
-  try {
-    const result = await post('/api/auth/verificar-codigo', { correo: document.getElementById('reg-correo').value, codigo: document.getElementById('reg-codigo').value.trim() });
-    authGrant = result.grant; authMode = result.mode; recoveryVault = result.recoveryVault; expectedPublicKeys = result.publicKeys;
-    document.getElementById('reg-codigo').value = '';
-    document.getElementById('step-2').style.display = 'none';
-    document.getElementById('step-keys').style.display = 'block';
-    document.getElementById('recovery-key').style.display = authMode === 'recover' ? 'block' : 'none';
-  } catch (err) { authError('auth-error-2', err); }
-}
-async function completarCuenta() {
-  const button = document.getElementById('complete-auth'); button.disabled = true;
-  try {
-    const password = document.getElementById('new-password').value;
-    if (password.length < 12 || password.length > 256) throw new Error('Usa una contraseña de entre 12 y 256 caracteres.');
-    if (password !== document.getElementById('confirm-password').value) throw new Error('Las contraseñas no coinciden.');
-    let bundle, backup;
-    if (authMode === 'recover') {
-      const code = document.getElementById('recovery-key').value.trim().toLowerCase().replace(/[\s-]/g, '');
-      try { bundle = await E2EE.open(recoveryVault, code); }
-      catch (_) { throw new Error('Clave de recuperación incorrecta.'); }
-      if (await E2EE.fingerprint(bundle.publicKeys) !== await E2EE.fingerprint(expectedPublicKeys)) throw new Error('El respaldo no corresponde a la cuenta.');
+    const res = await fetch('/api/auth/solicitar-codigo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nombre, correo, telefono })
+    });
+    const data = await res.json();
+
+    if (res.ok && data.status === 'ok') {
+      document.getElementById('step-1').style.display = 'none';
+      document.getElementById('step-2').style.display = 'block';
+      if (data.avisoCorreo && data.codigoSimulado) {
+        document.getElementById('code-hint').innerText = `${data.avisoCorreo} ${data.codigoSimulado}`;
+      } else {
+        document.getElementById('code-hint').innerText = data.codigoSimulado
+          ? `Código generado: ${data.codigoSimulado}`
+          : (data.mensaje || 'Revisa tu correo electrónico para obtener el código.');
+      }
     } else {
-      bundle = await E2EE.generate();
-      pendingRecoveryCode = E2EE.recovery();
-      backup = await E2EE.seal(bundle, pendingRecoveryCode);
+      errorBox.innerText = data.error || 'No se pudo continuar con esos datos.';
+      errorBox.style.display = 'block';
     }
-    const authSecret = await E2EE.auth(password, document.getElementById('reg-correo').value);
-    const vault = await E2EE.seal(bundle, password);
-    const request = { grant: authGrant, authSecret, vault };
-    if (authMode === 'recover') request.proof = await E2EE.proof(request, bundle);
-    else { request.recoveryVault = backup; request.publicKeys = bundle.publicKeys; }
-    const result = await post('/api/auth/completar', request);
-    await E2EE.unlock(bundle, result.usuario.id);
-    for (const id of ['new-password', 'confirm-password', 'recovery-key']) document.getElementById(id).value = '';
-    authGrant = recoveryVault = expectedPublicKeys = null;
-    if (authMode === 'setup') {
-      pendingUser = result.usuario;
-      document.getElementById('step-keys').style.display = 'none';
-      document.getElementById('step-backup').style.display = 'block';
-      document.getElementById('recovery-code-display').textContent = pendingRecoveryCode;
-    } else await entrar(result.usuario);
-  } catch (err) { authError('auth-error-keys', err); }
-  finally { button.disabled = false; }
-}
-function descargarRecuperacion() {
-  const url = URL.createObjectURL(new Blob([`Clave de recuperación de WhatsApp ITP Web\nCuenta: ${pendingUser.correo}\n\n${pendingRecoveryCode}\n\nGuárdala fuera del navegador. Se requiere junto con acceso a tu correo para recuperar la contraseña y conservar los mensajes. No la compartas.\n`], { type: 'text/plain' }));
-  const a = document.createElement('a'); a.href = url; a.download = 'clave-recuperacion.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-async function confirmarRespaldo() {
-  if (!document.getElementById('backup-saved').checked) return;
-  const user = pendingUser; pendingUser = pendingRecoveryCode = null;
-  document.getElementById('recovery-code-display').textContent = '';
-  await entrar(user);
-}
-async function entrar(user) {
-  usuarioActual = user;
-  const token = crypto.randomUUID();
-  sessionStorage.setItem('token_pestana_actual', token);
-  localStorage.setItem(`sesion_activa_user_${user.id}`, token);
-  document.getElementById('auth-modal').style.display = 'none';
-  inicializarSocket(); actualizarUIUsuario();
-  await cargarListaChats(); await seleccionarChat(1); cargarEstados();
-}
-async function cerrarSesion() {
-  try { await post('/api/auth/logout', {}); } finally { E2EE.clear(); if (socket) socket.disconnect(); usuarioActual = null; location.reload(); }
-}
-async function enviarSeguro(data) {
-  try {
-    if (!socket?.connected) throw new Error('Sin conexión. Espera a que se reconecte antes de enviar.');
-    const content = { texto: data.texto || '', replyInfo: data.replyInfo || null, respuestaAId: data.respuestaAId || null, attachment: data.attachment || null };
-    if (data.file) content.attachment = await E2EE.upload(data.file);
-    if (data.archivoUrl) {
-      const response = await fetch(data.archivoUrl);
-      if (!response.ok) throw new Error('No se pudo leer el archivo que quieres reenviar');
-      content.attachment = await E2EE.upload(new File([await response.blob()], data.nombreArchivo || 'Adjunto', { type: data.tipoArchivo || 'application/octet-stream' }));
-    }
-    const envelope = await E2EE.encrypt(data.chatId, content);
-    await new Promise((resolve, reject) => socket.timeout(15000).emit('nuevo_mensaje', { chatId: data.chatId, envelope }, (err, response) => {
-      if (err) reject(new Error('No se confirmó el envío. Revisa el historial antes de reenviar.'));
-      else if (response?.error) reject(new Error(response.error)); else resolve();
-    }));
-    return true;
-  } catch (err) { alert(err.message); return false; }
-}
-async function abrirMensaje(data) {
-  const raw = data.texto || data.contenido || '';
-  try {
-    const e = JSON.parse(raw);
-    const content = await E2EE.decrypt(e, data.chatId ?? data.chat_id, data.usuarioId ?? data.usuario_id);
-    const reply = content.replyInfo;
-    const safeReply = reply && Number.isSafeInteger(Number(reply.id)) ? { id: Number(reply.id), usuarioNombre: String(reply.usuarioNombre || ''), textoResumen: String(reply.textoResumen || '') } : null;
-    const result = { ...data, texto: String(content.texto || ''), replyInfo: safeReply, respuestaAId: Number(content.respuestaAId) || null, archivoUrl: null, tipoArchivo: null };
-    if (content.attachment) {
-      try { result.archivoUrl = await E2EE.download(content.attachment); result.tipoArchivo = content.attachment.type; result.nombreArchivo = content.attachment.name; }
-      catch (_) { result.texto += '\n[No se pudo abrir o verificar el adjunto]'; }
-    }
-    return result;
   } catch (err) {
-    if (!raw.startsWith('{"v":1,')) {
-      const legacyUrl = data.archivo_url || data.archivoUrl;
-      return { ...data, texto: '[Mensaje anterior sin cifrado] ' + raw,
-        archivoUrl: /^\/uploads\/[a-zA-Z0-9._-]+$/.test(legacyUrl || '') ? legacyUrl : null,
-        tipoArchivo: String(data.tipo_archivo || data.tipoArchivo || ''), replyInfo: null };
-    }
-    return { ...data, texto: '🔒 ' + (err.message || 'No se pudo descifrar el mensaje'), archivoUrl: null, replyInfo: null };
+    errorBox.innerText = 'Error de conexión con el servidor.';
+    errorBox.style.display = 'block';
   }
 }
 
+async function verificarCodigo() {
+  const correo = document.getElementById('reg-correo').value.trim();
+  const telefono = document.getElementById('reg-telefono').value.trim();
+  const codigo = document.getElementById('reg-codigo').value.trim();
+  const errorBox = document.getElementById('auth-error-2');
+  errorBox.style.display = 'none';
+
+  try {
+    const res = await fetch('/api/auth/verificar-codigo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ correo, telefono, codigo })
+    });
+    const data = await res.json();
+
+    if (res.ok && data.status === 'ok') {
+      usuarioActual = data.usuario;
+
+      const claveStorage = `sesion_activa_user_${usuarioActual.id}`;
+      const tokenPestanaActual = Math.random().toString();
+
+      sessionStorage.setItem('token_pestana_actual', tokenPestanaActual);
+      localStorage.setItem(claveStorage, tokenPestanaActual);
+
+      window.addEventListener('beforeunload', () => {
+        if (localStorage.getItem(claveStorage) === tokenPestanaActual) {
+          localStorage.removeItem(claveStorage);
+        }
+      });
+
+      document.getElementById('auth-modal').style.display = 'none';
+
+      inicializarSocket();
+      actualizarUIUsuario();
+      await cargarListaChats();
+      await seleccionarChat(1);
+      cargarEstados();
+    } else {
+      errorBox.innerText = data.error || 'Código inválido.';
+      errorBox.style.display = 'block';
+    }
+  } catch (err) {
+    errorBox.innerText = 'Error al verificar el código.';
+    errorBox.style.display = 'block';
+  }
+}
+
+function cerrarSesion() {
+  if (!usuarioActual) return;
+
+  const claveStorage = `sesion_activa_user_${usuarioActual.id}`;
+  localStorage.removeItem(claveStorage);
+  sessionStorage.removeItem('token_pestana_actual');
+
+  if (socket) {
+    socket.disconnect();
+  }
+
+  usuarioActual = null;
+  location.reload();
+}
 
 // --- PERFIL ---
 
@@ -372,8 +199,8 @@ function actualizarUIUsuario() {
   const bigAvatar = document.getElementById('profile-avatar-big');
 
   if (usuarioActual.foto_url) {
-    miniAvatar.innerHTML = `<img src="${escaparHtml(usuarioActual.foto_url)}">`;
-    bigAvatar.innerHTML = `<img src="${escaparHtml(usuarioActual.foto_url)}">`;
+    miniAvatar.innerHTML = `<img src="${usuarioActual.foto_url}">`;
+    bigAvatar.innerHTML = `<img src="${usuarioActual.foto_url}">`;
   } else {
     miniAvatar.innerText = inicial;
     bigAvatar.innerText = inicial;
@@ -470,8 +297,8 @@ function renderizarListaChats(lista) {
     item.onclick = () => seleccionarChat(chat.id);
 
     const avatarHtml = chat.foto_url
-      ? `<img src="${escaparHtml(chat.foto_url)}">`
-      : (chat.es_grupo ? 'SO2' : escaparHtml(chat.nombre[0].toUpperCase()));
+      ? `<img src="${chat.foto_url}">`
+      : (chat.es_grupo ? 'SO2' : chat.nombre[0].toUpperCase());
 
     const tieneNoLeidos = Number(chat.noLeidos) > 0;
     const horaTexto = chat.hora
@@ -481,8 +308,8 @@ function renderizarListaChats(lista) {
     item.innerHTML = `
       <div class="avatar">${avatarHtml}</div>
       <div class="item-details">
-        <div class="item-title">${escaparHtml(chat.nombre)}</div>
-        <div class="item-subtitle ${tieneNoLeidos ? 'unread' : ''}">${escaparHtml(chat.subtitulo || '')}</div>
+        <div class="item-title">${chat.nombre}</div>
+        <div class="item-subtitle ${tieneNoLeidos ? 'unread' : ''}">${chat.subtitulo || ''}</div>
       </div>
       <div class="item-meta">
         ${horaTexto ? `<span class="chat-time ${tieneNoLeidos ? 'unread' : ''}">${horaTexto}</span>` : ''}
@@ -527,7 +354,7 @@ async function seleccionarChat(id) {
     document.getElementById('chat-header-sub').innerText = info.es_grupo ? 'Multi-nodo Redis' : (info.telefono || 'Chat privado');
     const headerAvatar = document.getElementById('chat-header-avatar');
     if (info.foto_url) {
-      headerAvatar.innerHTML = `<img src="${escaparHtml(info.foto_url)}">`;
+      headerAvatar.innerHTML = `<img src="${info.foto_url}">`;
     } else {
       headerAvatar.innerText = info.es_grupo ? 'SO2' : info.nombre[0].toUpperCase();
     }
@@ -565,12 +392,12 @@ function renderizarUsuariosModal(lista) {
     row.className = 'list-item';
     row.onclick = () => iniciarChatPrivadoCon(u.id);
 
-    const avatarHtml = u.foto_url ? `<img src="${escaparHtml(u.foto_url)}">` : escaparHtml(u.nombre[0].toUpperCase());
+    const avatarHtml = u.foto_url ? `<img src="${u.foto_url}">` : u.nombre[0].toUpperCase();
     row.innerHTML = `
       <div class="avatar">${avatarHtml}</div>
       <div class="item-details">
-        <div class="item-title"><span>${escaparHtml(u.nombre)}</span></div>
-        <div class="item-subtitle">${escaparHtml(u.telefono)} • ${escaparHtml(u.descripcion || '')}</div>
+        <div class="item-title"><span>${u.nombre}</span></div>
+        <div class="item-subtitle">${u.telefono} • ${u.descripcion || ''}</div>
       </div>
     `;
     contenedor.appendChild(row);
@@ -740,8 +567,8 @@ function poblarListaReenvio(contenedor, msg) {
     row.onclick = () => ejecutarReenvioMensaje(chat.id, msg);
 
     const avatarHtml = chat.foto_url
-      ? `<img src="${escaparHtml(chat.foto_url)}">`
-      : (chat.es_grupo ? 'SO2' : escaparHtml(chat.nombre[0].toUpperCase()));
+      ? `<img src="${chat.foto_url}">`
+      : (chat.es_grupo ? 'SO2' : chat.nombre[0].toUpperCase());
 
     row.innerHTML = `
       <div class="avatar">${avatarHtml}</div>
@@ -754,19 +581,18 @@ function poblarListaReenvio(contenedor, msg) {
   });
 }
 
-async function ejecutarReenvioMensaje(destinoChatId, msg) {
+function ejecutarReenvioMensaje(destinoChatId, msg) {
   cerrarModal('modal-reenviar-chat');
 
   if (socket) {
-    await enviarSeguro({
+    socket.emit('nuevo_mensaje', {
       chatId: Number(destinoChatId),
       usuarioId: usuarioActual.id,
       usuarioNombre: usuarioActual.nombre,
       usuarioFoto: usuarioActual.foto_url || null,
       telefono: usuarioActual.telefono,
       texto: msg.texto ? `[Reenviado] ${msg.texto}` : '',
-      archivoUrl: msg.archivoUrl || null,
-      nombreArchivo: msg.nombreArchivo || 'Adjunto',
+      archivoUrl: msg.archivoUrl || msg.archivo_url || null,
       tipoArchivo: msg.tipoArchivo || msg.tipo_archivo || null,
       respuestaAId: null,
       replyInfo: null
@@ -794,25 +620,51 @@ function scrollToMensaje(msgId) {
 }
 
 async function cargarHistorial() {
-  const selected = chatIdActual;
   try {
-    const rows = await api(`/api/chats/${selected}/mensajes`);
-    if (selected !== chatIdActual) return;
-    document.getElementById('chat-box').innerHTML = '';
+    const res = await fetch(`/api/chats/${chatIdActual}/mensajes`);
+    const mensajes = await res.json();
+    const box = document.getElementById('chat-box');
+    box.innerHTML = '';
     mensajesCache.clear();
-    for (const row of rows) {
-      const msg = await abrirMensaje({ ...row, id: Number(row.id), chatId: row.chat_id, usuarioId: row.usuario_id,
-        texto: row.contenido, leido: Boolean(row.leido), timestamp: new Date(row.enviado_en).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
-      if (selected !== chatIdActual) return;
-      renderizarMensaje(msg);
-    }
-  } catch (err) { alert(err.message); }
+
+    mensajes.forEach(msg => {
+      let replyInfo = null;
+      if (msg.respuesta_a_id) {
+        replyInfo = {
+          id: Number(msg.respuesta_a_id),
+          usuarioNombre: msg.replyUsuarioNombre || 'Usuario',
+          textoResumen: msg.replyTexto || obtenerTextoResumenMensaje({
+            texto: msg.replyTexto,
+            archivoUrl: msg.replyArchivoUrl,
+            tipoArchivo: msg.replyTipoArchivo
+          }),
+          archivoUrl: msg.replyArchivoUrl || null
+        };
+      }
+
+      renderizarMensaje({
+        id: Number(msg.id),
+        chatId: msg.chat_id,
+        usuarioId: msg.usuario_id,
+        usuarioNombre: msg.usuarioNombre,
+        telefono: msg.telefono,
+        texto: msg.contenido,
+        archivoUrl: msg.archivo_url,
+        tipoArchivo: msg.tipo_archivo,
+        respuestaAId: msg.respuesta_a_id ? Number(msg.respuesta_a_id) : null,
+        replyInfo,
+        leido: Boolean(msg.leido),
+        timestamp: new Date(msg.enviado_en).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      });
+    });
+  } catch (err) {
+    console.error('Error historial:', err);
+  }
 }
 
 function renderizarMensaje(data) {
   const box = document.getElementById('chat-box');
   const msgId = Number(data.id);
-  if (msgId && document.getElementById(`msg-row-${msgId}`)) return;
   if (msgId) mensajesCache.set(msgId, data);
 
   const miId = usuarioActual ? Number(usuarioActual.id) : null;
@@ -853,10 +705,10 @@ function renderizarMensaje(data) {
     } else if (mime.startsWith('audio/')) {
       mediaHtml = `<div class="audio-box"><audio controls src="${data.archivoUrl}"></audio></div>`;
     } else {
-      const nombreArchivo = data.nombreArchivo || 'Documento adjunto';
+      const nombreArchivo = data.archivoUrl.split('_').slice(2).join('_') || 'Documento adjunto';
       mediaHtml = `
         <div class="media-box">
-          <a href="${escaparHtml(data.archivoUrl)}" download="${escaparHtml(nombreArchivo)}" rel="noopener">
+          <a href="${data.archivoUrl}" target="_blank">
             <span>📄</span>
             <span style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escaparHtml(nombreArchivo)}</span>
             <span style="color:#00a884;">⬇</span>
@@ -885,10 +737,10 @@ function renderizarMensaje(data) {
   box.scrollTop = box.scrollHeight;
 }
 
-async function enviarMensaje() {
+function enviarMensaje() {
   const input = document.getElementById('mensaje');
   if (input.value.trim() !== '' && usuarioActual && socket) {
-    const sent = await enviarSeguro({
+    socket.emit('nuevo_mensaje', {
       chatId: chatIdActual,
       usuarioId: usuarioActual.id,
       usuarioNombre: usuarioActual.nombre,
@@ -898,15 +750,41 @@ async function enviarMensaje() {
       respuestaAId: mensajeRespondiendo ? mensajeRespondiendo.id : null,
       replyInfo: mensajeRespondiendo ? { ...mensajeRespondiendo } : null
     });
-    if (sent) { input.value = ''; cancelarRespuesta(); }
+    input.value = '';
+    cancelarRespuesta();
   }
 }
 
 async function subirArchivo() {
-  const input = document.getElementById('fileInput');
-  if (!input.files.length || !usuarioActual) return;
-  const sent = await enviarSeguro({ chatId: chatIdActual, file: input.files[0], respuestaAId: mensajeRespondiendo?.id, replyInfo: mensajeRespondiendo ? { ...mensajeRespondiendo } : null });
-  if (sent) { input.value = ''; cancelarRespuesta(); }
+  const fileInput = document.getElementById('fileInput');
+  if (fileInput.files.length === 0 || !usuarioActual) return;
+
+  const formData = new FormData();
+  formData.append('file', fileInput.files[0]);
+
+  try {
+    const res = await fetch('/api/upload', { method: 'POST', body: formData });
+    const data = await res.json();
+
+    if (data.url && socket) {
+      socket.emit('nuevo_mensaje', {
+        chatId: chatIdActual,
+        usuarioId: usuarioActual.id,
+        usuarioNombre: usuarioActual.nombre,
+        usuarioFoto: usuarioActual.foto_url || null,
+        telefono: usuarioActual.telefono,
+        texto: '',
+        archivoUrl: data.url,
+        tipoArchivo: data.mimetype,
+        respuestaAId: mensajeRespondiendo ? mensajeRespondiendo.id : null,
+        replyInfo: mensajeRespondiendo ? { ...mensajeRespondiendo } : null
+      });
+      cancelarRespuesta();
+    }
+  } catch (err) {
+    console.error('Error archivo:', err);
+  }
+  fileInput.value = '';
 }
 
 // --- NOTAS DE VOZ ---
@@ -933,17 +811,38 @@ async function iniciarGrabacionAudio() {
       if (e.data.size > 0) audioChunks.push(e.data);
     };
 
-    const recordingChat = chatIdActual;
-    const recordingReply = mensajeRespondiendo ? { ...mensajeRespondiendo } : null;
     mediaRecorder.onstop = async () => {
       if (audioStream) audioStream.getTracks().forEach(t => t.stop());
       clearInterval(recordingInterval);
 
       if (!enviarAlDetener || audioChunks.length === 0) return;
 
-      const file = new File(audioChunks, `nota_de_voz.${extension}`, { type: mimeType });
-      const sent = await enviarSeguro({ chatId: recordingChat, file, respuestaAId: recordingReply?.id, replyInfo: recordingReply });
-      if (sent) cancelarRespuesta();
+      const audioBlob = new Blob(audioChunks, { type: mimeType });
+      const formData = new FormData();
+      formData.append('file', audioBlob, `nota_de_voz.${extension}`);
+
+      try {
+        const res = await fetch('/api/upload', { method: 'POST', body: formData });
+        const data = await res.json();
+
+        if (data.url && socket) {
+          socket.emit('nuevo_mensaje', {
+            chatId: chatIdActual,
+            usuarioId: usuarioActual.id,
+            usuarioNombre: usuarioActual.nombre,
+            usuarioFoto: usuarioActual.foto_url || null,
+            telefono: usuarioActual.telefono,
+            texto: '',
+            archivoUrl: data.url,
+            tipoArchivo: data.mimetype,
+            respuestaAId: mensajeRespondiendo ? mensajeRespondiendo.id : null,
+            replyInfo: mensajeRespondiendo ? { ...mensajeRespondiendo } : null
+          });
+          cancelarRespuesta();
+        }
+      } catch (err) {
+        console.error('Error audio:', err);
+      }
     };
 
     mediaRecorder.start();
@@ -1064,7 +963,7 @@ async function cargarEstados() {
 
     const miNombre = usuarioActual ? usuarioActual.nombre : 'Yo';
     const miFoto = usuarioActual ? usuarioActual.foto_url : null;
-    const miAvatarHtml = miFoto ? `<img src="${escaparHtml(miFoto)}">` : escaparHtml(miNombre[0].toUpperCase());
+    const miAvatarHtml = miFoto ? `<img src="${miFoto}">` : miNombre[0].toUpperCase();
     const miSubtitulo = miGrupo && miGrupo.items.length > 0
       ? `${formatearHoraEstado(miGrupo.items[miGrupo.items.length - 1].creado_en)} (${miGrupo.items.length})`
       : 'Haz clic para añadir actualización';
@@ -1118,8 +1017,8 @@ async function cargarEstados() {
       otrosGrupos.forEach(grupo => {
         const ultimo = grupo.items[grupo.items.length - 1];
         const avatarHtml = grupo.usuarioFoto
-          ? `<img src="${escaparHtml(grupo.usuarioFoto)}">`
-          : escaparHtml(grupo.usuarioNombre[0].toUpperCase());
+          ? `<img src="${grupo.usuarioFoto}">`
+          : grupo.usuarioNombre[0].toUpperCase();
 
         const yaVisto = usuariosEstadosVistos.has(grupo.usuarioId);
         const row = document.createElement('div');
@@ -1268,7 +1167,7 @@ async function abrirModalVistasEstado() {
     }
 
     contenedor.innerHTML = vistas.map(v => {
-      const av = v.foto_url ? `<img src="${escaparHtml(v.foto_url)}">` : escaparHtml(v.nombre[0].toUpperCase());
+      const av = v.foto_url ? `<img src="${v.foto_url}">` : v.nombre[0].toUpperCase();
       const horaVisto = new Date(v.visto_en).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       return `
         <div style="display:flex; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid #2a3942;">
@@ -1315,7 +1214,7 @@ function reproducirEstadoActual() {
   const avatarEl = document.getElementById('status-user-avatar');
 
   if (est.usuarioFoto) {
-    avatarEl.innerHTML = `<img src="${escaparHtml(est.usuarioFoto)}">`;
+    avatarEl.innerHTML = `<img src="${est.usuarioFoto}">`;
   } else {
     avatarEl.innerText = est.usuarioNombre[0].toUpperCase();
   }
@@ -1328,7 +1227,7 @@ function reproducirEstadoActual() {
 
   if (esVideo) {
     body.innerHTML = `
-      <video id="status-video-player" src="${escaparHtml(est.archivo_url)}" autoplay playsinline></video>
+      <video id="status-video-player" src="${est.archivo_url}" autoplay playsinline></video>
       ${est.contenido ? `<div class="status-caption">${escaparHtml(est.contenido)}</div>` : ''}
     `;
 
@@ -1344,13 +1243,13 @@ function reproducirEstadoActual() {
     videoEl.addEventListener('error', () => { iniciarTemporizadorFijoEstado(15000, currentFill); });
   } else if (est.archivo_url) {
     body.innerHTML = `
-      <img src="${escaparHtml(est.archivo_url)}" />
+      <img src="${est.archivo_url}" />
       ${est.contenido ? `<div class="status-caption">${escaparHtml(est.contenido)}</div>` : ''}
     `;
     iniciarTemporizadorFijoEstado(15000, currentFill);
   } else {
     body.innerHTML = `
-      <div class="status-text-only" style="background:${/^#[0-9a-f]{6}$/i.test(est.color_fondo || '') ? est.color_fondo : '#005c4b'};">
+      <div class="status-text-only" style="background:${est.color_fondo || '#005c4b'};">
         ${escaparHtml(est.contenido || '')}
       </div>
     `;
@@ -1388,7 +1287,7 @@ async function responderEstadoTexto(textoRespuesta) {
       const destinoChatId = data.chatId;
       let resumenEstado = est.contenido || '📷 Estado multimedia';
 
-      await enviarSeguro({
+      socket.emit('nuevo_mensaje', {
         chatId: Number(destinoChatId),
         usuarioId: usuarioActual.id,
         usuarioNombre: usuarioActual.nombre,
@@ -1454,17 +1353,14 @@ async function accionInfoGrupo() {
     const data = await res.json();
     const titulo = data.chat.es_grupo ? (data.chat.nombre || 'Grupo SO2 (Distribuido)') : 'Chat Privado';
 
-    const keyMembers = await api(`/api/chats/${chatIdActual}/keys`);
-    const fingerprints = new Map(await Promise.all(keyMembers.map(async m => [Number(m.id), m.keys ? await E2EE.fingerprint(m.keys) : 'Cifrado pendiente'])));
     const miembrosHtml = data.miembros.map(m => {
-      const av = m.foto_url ? `<img src="${escaparHtml(m.foto_url)}">` : escaparHtml(m.nombre[0].toUpperCase());
+      const av = m.foto_url ? `<img src="${m.foto_url}">` : m.nombre[0].toUpperCase();
       return `
         <div style="display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #2a3942;">
           <div class="avatar" style="width:36px; height:36px; font-size:14px;">${av}</div>
           <div>
-            <div style="font-weight:bold; color:#e9edef;">${escaparHtml(m.nombre)}</div>
-            <div style="font-size:12px; color:#8696a0;">${escaparHtml(m.telefono)} • ${escaparHtml(m.descripcion || '')}</div>
-            <div style="font-size:11px;word-break:break-all">Huella: ${fingerprints.get(Number(m.id))}</div>
+            <div style="font-weight:bold; color:#e9edef;">${m.nombre}</div>
+            <div style="font-size:12px; color:#8696a0;">${m.telefono} • ${m.descripcion || ''}</div>
           </div>
         </div>
       `;
@@ -1472,11 +1368,10 @@ async function accionInfoGrupo() {
 
     contenedor.innerHTML = `
       <div style="background:#111b21; padding:12px; border-radius:8px; margin-bottom:14px;">
-        <div style="color:#00a884; font-weight:bold; font-size:16px;">${escaparHtml(titulo)}</div>
-        <div style="color:#8696a0; font-size:12px; margin-top:4px;">Nodo conectado: ${escaparHtml(data.nodo)} • Participantes: ${data.miembros.length}</div>
+        <div style="color:#00a884; font-weight:bold; font-size:16px;">${titulo}</div>
+        <div style="color:#8696a0; font-size:12px; margin-top:4px;">Nodo conectado: ${data.nodo} • Participantes: ${data.miembros.length}</div>
       </div>
       <div style="font-size:12px; color:#00a884; margin-bottom:6px; font-weight:bold;">PARTICIPANTES</div>
-      <p>Compara estas huellas con cada participante por otro medio antes de compartir información sensible. Las claves se recuerdan en este navegador.</p>
       ${miembrosHtml}
     `;
   } catch (err) {
@@ -1491,12 +1386,8 @@ async function accionVerArchivos() {
   document.getElementById('modal-archivos-chat').classList.add('active');
 
   try {
-    const rows = await api(`/api/chats/${chatIdActual}/mensajes`);
-    const decrypted = await Promise.all(rows.map(async row => {
-      const msg = await abrirMensaje(row);
-      return { ...row, contenido: msg.texto, archivo_url: msg.archivoUrl, nombreArchivo: msg.nombreArchivo };
-    }));
-    const items = decrypted.filter(it => it.archivo_url || /https?:\/\//.test(it.contenido));
+    const res = await fetch(`/api/chats/${chatIdActual}/archivos`);
+    const items = await res.json();
 
     if (items.length === 0) {
       contenedor.innerHTML = '<p style="color:#8696a0; text-align:center; padding:20px;">No hay archivos compartidos.</p>';
@@ -1506,21 +1397,21 @@ async function accionVerArchivos() {
     contenedor.innerHTML = items.map(it => {
       const fecha = new Date(it.enviado_en).toLocaleString();
       if (it.archivo_url) {
-        const nombre = it.nombreArchivo || 'Archivo';
+        const nombre = it.archivo_url.split('_').slice(2).join('_') || 'Archivo';
         return `
           <div style="padding:10px; background:#111b21; border-radius:8px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
             <div style="overflow:hidden; padding-right:8px;">
-              <div style="color:#e9edef; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">📎 ${escaparHtml(nombre)}</div>
-              <div style="font-size:11px; color:#8696a0;">Por ${escaparHtml(it.usuarioNombre)} • ${fecha}</div>
+              <div style="color:#e9edef; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">📎 ${nombre}</div>
+              <div style="font-size:11px; color:#8696a0;">Por ${it.usuarioNombre} • ${fecha}</div>
             </div>
-            <a href="${escaparHtml(it.archivo_url)}" download="${escaparHtml(nombre)}" rel="noopener" style="color:#00a884; text-decoration:none; font-weight:bold;">Abrir</a>
+            <a href="${it.archivo_url}" target="_blank" style="color:#00a884; text-decoration:none; font-weight:bold;">Abrir</a>
           </div>
         `;
       } else {
         return `
           <div style="padding:10px; background:#111b21; border-radius:8px; margin-bottom:8px;">
-            <div style="color:#53bdeb; word-break:break-all;">🔗 ${escaparHtml(it.contenido)}</div>
-            <div style="font-size:11px; color:#8696a0; margin-top:4px;">Por ${escaparHtml(it.usuarioNombre)} • ${fecha}</div>
+            <div style="color:#53bdeb; word-break:break-all;">🔗 ${it.contenido}</div>
+            <div style="font-size:11px; color:#8696a0; margin-top:4px;">Por ${it.usuarioNombre} • ${fecha}</div>
           </div>
         `;
       }
@@ -1583,4 +1474,3 @@ document.addEventListener('click', () => {
 
   cerrarMenuMensaje();
 });
-cambiarAuth('login');
