@@ -85,17 +85,96 @@ function inicializarSocket() {
   });
 }
 
+// --- VALIDACIÓN Y MEDIDOR DE CONTRASEÑA ---
+
+function evaluarSeguridadPassword(password) {
+  const tieneLongitudMinima = password.length >= 8;
+  const tieneLetras = /[A-Za-zÁÉÍÓÚáéíóúñÑ]/.test(password);
+  const tieneNumeros = /\d/.test(password);
+  const tieneEspeciales = /[^A-Za-z0-9ÁÉÍÓÚáéíóúñÑ]/.test(password);
+  const tieneMayusMinus = /[a-z]/.test(password) && /[A-Z]/.test(password);
+  const longitudFuerte = password.length >= 12;
+
+  const cumpleObligatorios = tieneLongitudMinima && tieneLetras && tieneNumeros && tieneEspeciales;
+
+  let puntaje = 0;
+  if (password.length > 0) puntaje += 1;
+  if (tieneLongitudMinima && tieneLetras && tieneNumeros) puntaje += 1;
+  if (cumpleObligatorios) puntaje += 1;
+  if (cumpleObligatorios && (longitudFuerte || tieneMayusMinus)) puntaje += 1;
+
+  let nivel = 'baja';
+  let etiqueta = 'Baja';
+
+  if (puntaje >= 4 && cumpleObligatorios) {
+    nivel = 'alta';
+    etiqueta = 'Alta';
+  } else if (puntaje >= 2 && tieneLongitudMinima && (tieneNumeros || tieneEspeciales)) {
+    nivel = 'media';
+    etiqueta = 'Media';
+  }
+
+  return {
+    nivel,
+    etiqueta,
+    cumpleObligatorios,
+    tieneLongitudMinima,
+    tieneLetras,
+    tieneNumeros,
+    tieneEspeciales
+  };
+}
+
+function actualizarMedidorPassword() {
+  const input = document.getElementById('reg-password');
+  const container = document.getElementById('password-strength-container');
+  const textEl = document.getElementById('password-strength-text');
+  const rulesEl = document.getElementById('password-rules-hint');
+  if (!input || !container || !textEl) return;
+
+  const evalRes = evaluarSeguridadPassword(input.value);
+  container.classList.remove('strength-baja', 'strength-media', 'strength-alta');
+  container.classList.add(`strength-${evalRes.nivel}`);
+  textEl.innerText = `Seguridad: ${evalRes.etiqueta}`;
+
+  const faltantes = [];
+  if (!evalRes.tieneLongitudMinima) faltantes.push('mín. 8 caracteres');
+  if (!evalRes.tieneLetras) faltantes.push('letras');
+  if (!evalRes.tieneNumeros) faltantes.push('números');
+  if (!evalRes.tieneEspeciales) faltantes.push('carácter especial');
+
+  if (rulesEl) {
+    rulesEl.innerText = faltantes.length === 0
+      ? 'Cumple con todos los requisitos obligatorios.'
+      : `Falta: ${faltantes.join(', ')}.`;
+  }
+}
+
+function toggleVisibilidadPassword() {
+  const input = document.getElementById('reg-password');
+  if (!input) return;
+  input.type = input.type === 'password' ? 'text' : 'password';
+}
+
 // --- AUTENTICACIÓN Y CIERRE DE SESIÓN ---
 
 async function solicitarCodigo() {
   const nombre = document.getElementById('reg-nombre').value.trim();
   const correo = document.getElementById('reg-correo').value.trim();
   const telefono = document.getElementById('reg-telefono').value.trim();
+  const password = document.getElementById('reg-password').value;
   const errorBox = document.getElementById('auth-error-1');
   errorBox.style.display = 'none';
 
-  if (!nombre || !correo || !telefono) {
-    errorBox.innerText = 'Completa tu nombre, correo electrónico y teléfono.';
+  if (!nombre || !correo || !telefono || !password) {
+    errorBox.innerText = 'Completa tu nombre, correo electrónico, teléfono y contraseña.';
+    errorBox.style.display = 'block';
+    return;
+  }
+
+  const evalPass = evaluarSeguridadPassword(password);
+  if (!evalPass.cumpleObligatorios) {
+    errorBox.innerText = 'La contraseña debe tener al menos 8 caracteres e incluir letras, números y un carácter especial.';
     errorBox.style.display = 'block';
     return;
   }
@@ -104,7 +183,7 @@ async function solicitarCodigo() {
     const res = await fetch('/api/auth/solicitar-codigo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nombre, correo, telefono })
+      body: JSON.stringify({ nombre, correo, telefono, password })
     });
     const data = await res.json();
 

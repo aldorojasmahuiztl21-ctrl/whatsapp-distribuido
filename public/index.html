@@ -15,10 +15,26 @@
       <h2>WhatsApp ITP Web</h2>
 
       <div id="step-1">
-        <p>Introduce tu nombre, correo electrónico y teléfono para comenzar.</p>
+        <p>Introduce tu nombre, correo electrónico, teléfono y contraseña para comenzar.</p>
         <input type="text" id="reg-nombre" placeholder="Nombre de usuario" class="auth-input">
         <input type="email" id="reg-correo" placeholder="Correo electrónico (ej. usuario@gmail.com)" class="auth-input">
         <input type="text" id="reg-telefono" placeholder="Teléfono (ej. 22212131602)" class="auth-input">
+
+        <div class="password-field-wrap">
+          <input type="password" id="reg-password" placeholder="Contraseña (mín. 8 car., letra, número y símbolo)" class="auth-input auth-password-input" oninput="actualizarMedidorPassword()">
+          <button type="button" class="toggle-pass-btn" onclick="toggleVisibilidadPassword()" title="Mostrar/ocultar contraseña">👁️</button>
+        </div>
+
+        <div id="password-strength-container" class="strength-container strength-baja">
+          <div class="strength-bars">
+            <span id="strength-bar-1" class="strength-bar"></span>
+            <span id="strength-bar-2" class="strength-bar"></span>
+            <span id="strength-bar-3" class="strength-bar"></span>
+          </div>
+          <div id="password-strength-text" class="strength-text">Seguridad: Baja</div>
+          <div id="password-rules-hint" class="strength-rules">Mínimo 8 caracteres, letras, números y carácter especial (!@#$...).</div>
+        </div>
+
         <div id="auth-error-1" class="auth-error"></div>
         <button onclick="solicitarCodigo()" class="auth-btn">Continuar</button>
       </div>
