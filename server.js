@@ -264,6 +264,9 @@ async function verificarEsquemaBD() {
     try { await db.query('ALTER TABLE usuarios ADD UNIQUE INDEX idx_nombre_unico (nombre)'); } catch (_) {}
     try { await db.query('ALTER TABLE usuarios ADD COLUMN reset_codigo VARCHAR(10) NULL'); } catch (_) {}
     try { await db.query('ALTER TABLE usuarios ADD COLUMN reset_expira_en DATETIME NULL'); } catch (_) {}
+    try { await db.query('ALTER TABLE chats ADD COLUMN foto_url VARCHAR(255) NULL'); } catch (_) {}
+    try { await db.query('ALTER TABLE chats ADD COLUMN descripcion VARCHAR(200) NULL'); } catch (_) {}
+    try { await db.query('ALTER TABLE chats ADD COLUMN creado_por INT NULL'); } catch (_) {}
     try { await db.query('ALTER TABLE chat_miembros ADD COLUMN ultimo_leido_id INT DEFAULT 0'); } catch (_) {}
     try { await db.query('ALTER TABLE mensajes ADD COLUMN leido BOOLEAN DEFAULT FALSE'); } catch (_) {}
     try { await db.query('ALTER TABLE mensajes ADD COLUMN respuesta_a_id INT NULL'); } catch (_) {}
@@ -663,7 +666,7 @@ app.get('/api/usuarios/:usuarioId/chats', async (req, res) => {
   const usuarioId = Number(req.params.usuarioId);
   try {
     const [chats] = await db.query(
-      `SELECT c.id, c.nombre, c.es_grupo, cm.ultimo_leido_id,
+      `SELECT c.id, c.nombre, c.foto_url, c.descripcion, c.es_grupo, cm.ultimo_leido_id,
         (SELECT contenido FROM mensajes WHERE chat_id = c.id ORDER BY id DESC LIMIT 1) AS ultimoMensaje,
         (SELECT archivo_url FROM mensajes WHERE chat_id = c.id ORDER BY id DESC LIMIT 1) AS ultimoArchivo,
         (SELECT tipo_archivo FROM mensajes WHERE chat_id = c.id ORDER BY id DESC LIMIT 1) AS ultimoTipoArchivo,
@@ -687,13 +690,14 @@ app.get('/api/usuarios/:usuarioId/chats', async (req, res) => {
       if (chat.es_grupo) {
         const sub = textoPreview
           ? `${chat.ultimoRemitente ? chat.ultimoRemitente + ': ' : ''}${textoPreview}`
-          : 'Chat grupal';
+          : (chat.descripcion || 'Chat grupal');
 
         resultado.push({
           id: chat.id,
           nombre: chat.nombre || 'Grupo ITP',
+          descripcion: chat.descripcion || '',
           es_grupo: true,
-          foto_url: null,
+          foto_url: chat.foto_url || null,
           subtitulo: sub,
           hora: chat.ultimaHora,
           noLeidos: Number(chat.noLeidos) || 0
@@ -720,6 +724,59 @@ app.get('/api/usuarios/:usuarioId/chats', async (req, res) => {
       }
     }
     res.json(resultado);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/chats/grupo', upload.single('foto'), async (req, res) => {
+  const nombre = (req.body.nombre || '').trim();
+  const descripcion = (req.body.descripcion || '').trim() || 'Grupo de WhatsApp ITP Web';
+  const creadorId = Number(req.body.creadorId);
+
+  let miembrosIds = [];
+  try {
+    miembrosIds = Array.isArray(req.body.miembrosIds)
+      ? req.body.miembrosIds.map(Number)
+      : JSON.parse(req.body.miembrosIds || '[]').map(Number);
+  } catch (_) {
+    miembrosIds = [];
+  }
+
+  if (!nombre || !creadorId) {
+    return res.status(400).json({ error: 'Indica el nombre del grupo y el usuario creador.' });
+  }
+
+  const todosMiembros = Array.from(new Set([creadorId, ...miembrosIds])).filter(n => !isNaN(n) && n > 0);
+  if (todosMiembros.length < 2) {
+    return res.status(400).json({ error: 'Selecciona al menos un participante adicional para crear el grupo.' });
+  }
+
+  let fotoUrl = null;
+  try {
+    if (req.file) {
+      fotoUrl = guardarArchivoCifradoDesdeSubida(req.file);
+    }
+
+    const [insertChat] = await db.query(
+      'INSERT INTO chats (nombre, foto_url, descripcion, es_grupo, creado_por) VALUES (?, ?, ?, TRUE, ?)',
+      [nombre, fotoUrl, descripcion, creadorId]
+    );
+    const nuevoChatId = insertChat.insertId;
+
+    const valores = todosMiembros.map(uid => [nuevoChatId, uid, 0]);
+    await db.query(
+      'INSERT INTO chat_miembros (chat_id, usuario_id, ultimo_leido_id) VALUES ?',
+      [valores]
+    );
+
+    pub.publish('canal_eventos_whatsapp', JSON.stringify({
+      tipo: 'nuevo_chat',
+      chatId: nuevoChatId,
+      esGrupo: true
+    }));
+
+    res.json({ status: 'ok', chatId: nuevoChatId, fotoUrl });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
