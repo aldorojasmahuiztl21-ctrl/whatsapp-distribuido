@@ -474,7 +474,7 @@ async function guardarDescripcionPerfil() {
   }
 }
 
-// --- CHATS E INSIGNIAS ---
+// --- CHATS, GRUPOS E INSIGNIAS ---
 
 async function cargarListaChats() {
   if (!usuarioActual) return;
@@ -516,7 +516,7 @@ function renderizarListaChats(lista) {
 
     const avatarHtml = chat.foto_url
       ? `<img src="${chat.foto_url}">`
-      : (chat.es_grupo ? 'SO2' : chat.nombre[0].toUpperCase());
+      : (chat.es_grupo ? '👥' : chat.nombre[0].toUpperCase());
 
     const tieneNoLeidos = Number(chat.noLeidos) > 0;
     const horaTexto = chat.hora
@@ -526,8 +526,8 @@ function renderizarListaChats(lista) {
     item.innerHTML = `
       <div class="avatar">${avatarHtml}</div>
       <div class="item-details">
-        <div class="item-title">${chat.nombre}</div>
-        <div class="item-subtitle ${tieneNoLeidos ? 'unread' : ''}">${chat.subtitulo || ''}</div>
+        <div class="item-title">${escaparHtml(chat.nombre)}</div>
+        <div class="item-subtitle ${tieneNoLeidos ? 'unread' : ''}">${escaparHtml(chat.subtitulo || '')}</div>
       </div>
       <div class="item-meta">
         ${horaTexto ? `<span class="chat-time ${tieneNoLeidos ? 'unread' : ''}">${horaTexto}</span>` : ''}
@@ -569,12 +569,14 @@ async function seleccionarChat(id) {
   const info = chatsUsuario.find(c => Number(c.id) === chatIdActual);
   if (info) {
     document.getElementById('chat-header-nombre').innerText = info.nombre;
-    document.getElementById('chat-header-sub').innerText = info.es_grupo ? 'Multi-nodo Redis' : (info.telefono || 'Chat privado');
+    document.getElementById('chat-header-sub').innerText = info.es_grupo
+      ? (info.descripcion || 'Grupo • Multi-nodo Redis')
+      : (info.telefono || 'Chat privado');
     const headerAvatar = document.getElementById('chat-header-avatar');
     if (info.foto_url) {
       headerAvatar.innerHTML = `<img src="${info.foto_url}">`;
     } else {
-      headerAvatar.innerText = info.es_grupo ? 'SO2' : info.nombre[0].toUpperCase();
+      headerAvatar.innerText = info.es_grupo ? '👥' : info.nombre[0].toUpperCase();
     }
   }
 
@@ -614,8 +616,8 @@ function renderizarUsuariosModal(lista) {
     row.innerHTML = `
       <div class="avatar">${avatarHtml}</div>
       <div class="item-details">
-        <div class="item-title"><span>${u.nombre}</span></div>
-        <div class="item-subtitle">${u.telefono} • ${u.descripcion || ''}</div>
+        <div class="item-title"><span>${escaparHtml(u.nombre)}</span></div>
+        <div class="item-subtitle">${escaparHtml(u.telefono)} • ${escaparHtml(u.descripcion || '')}</div>
       </div>
     `;
     contenedor.appendChild(row);
@@ -645,6 +647,110 @@ async function iniciarChatPrivadoCon(otroUsuarioId) {
     }
   } catch (err) {
     console.error('Error chat privado:', err);
+  }
+}
+
+async function abrirModalNuevoGrupo() {
+  if (!usuarioActual) return;
+
+  document.getElementById('grupo-nombre-input').value = '';
+  document.getElementById('grupo-desc-input').value = '';
+  document.getElementById('grupoPhotoInput').value = '';
+  document.getElementById('grupo-foto-nombre').innerText = '';
+  const errorBox = document.getElementById('grupo-error');
+  errorBox.style.display = 'none';
+  errorBox.innerText = '';
+
+  const contenedor = document.getElementById('lista-miembros-grupo');
+  contenedor.innerHTML = '<div style="padding:12px; color:#8696a0;">Cargando contactos...</div>';
+  document.getElementById('modal-nuevo-grupo').classList.add('active');
+
+  try {
+    const res = await fetch(`/api/usuarios?excludeId=${usuarioActual.id}`);
+    const usuarios = await res.json();
+
+    if (!usuarios.length) {
+      contenedor.innerHTML = '<div style="padding:16px; text-align:center; color:#8696a0;">No hay otros usuarios registrados para agregar.</div>';
+      return;
+    }
+
+    contenedor.innerHTML = usuarios.map(u => {
+      const av = u.foto_url ? `<img src="${u.foto_url}">` : u.nombre[0].toUpperCase();
+      return `
+        <label class="list-item" style="justify-content:space-between;">
+          <div style="display:flex; align-items:center; gap:12px;">
+            <div class="avatar" style="width:38px; height:38px; font-size:14px;">${av}</div>
+            <div>
+              <div class="item-title">${escaparHtml(u.nombre)}</div>
+              <div class="item-subtitle">${escaparHtml(u.telefono)}</div>
+            </div>
+          </div>
+          <input type="checkbox" class="grupo-miembro-check" value="${u.id}" style="width:18px; height:18px; cursor:pointer;" />
+        </label>
+      `;
+    }).join('');
+  } catch (err) {
+    contenedor.innerHTML = '<div style="padding:12px; color:#f15c6d;">Error al cargar usuarios.</div>';
+  }
+}
+
+function mostrarNombreFotoGrupo() {
+  const input = document.getElementById('grupoPhotoInput');
+  const span = document.getElementById('grupo-foto-nombre');
+  span.innerText = input.files.length > 0 ? input.files[0].name : '';
+}
+
+async function crearGrupo() {
+  if (!usuarioActual) return;
+
+  const nombre = document.getElementById('grupo-nombre-input').value.trim();
+  const descripcion = document.getElementById('grupo-desc-input').value.trim();
+  const fotoInput = document.getElementById('grupoPhotoInput');
+  const errorBox = document.getElementById('grupo-error');
+  errorBox.style.display = 'none';
+
+  const seleccionados = Array.from(document.querySelectorAll('.grupo-miembro-check:checked'))
+    .map(el => Number(el.value));
+
+  if (!nombre) {
+    errorBox.innerText = 'Escribe un nombre para el grupo.';
+    errorBox.style.display = 'block';
+    return;
+  }
+
+  if (seleccionados.length === 0) {
+    errorBox.innerText = 'Selecciona al menos un integrante.';
+    errorBox.style.display = 'block';
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append('nombre', nombre);
+  formData.append('descripcion', descripcion);
+  formData.append('creadorId', usuarioActual.id);
+  formData.append('miembrosIds', JSON.stringify(seleccionados));
+  if (fotoInput.files.length > 0) {
+    formData.append('foto', fotoInput.files[0]);
+  }
+
+  try {
+    const res = await fetch('/api/chats/grupo', {
+      method: 'POST',
+      body: formData
+    });
+    const data = await res.json();
+
+    if (res.ok && data.status === 'ok') {
+      cerrarModal('modal-nuevo-grupo');
+      await cargarListaChats();
+      await seleccionarChat(data.chatId);
+    } else {
+      errorBox.innerText = data.error || 'No se pudo crear el grupo.';
+      errorBox.style.display = 'block';
+    }
+  } catch (err) {
+    errorBox.innerText = 'Error de conexión al crear el grupo.';
+    errorBox.style.display = 'block';
   }
 }
 
@@ -786,7 +892,7 @@ function poblarListaReenvio(contenedor, msg) {
 
     const avatarHtml = chat.foto_url
       ? `<img src="${chat.foto_url}">`
-      : (chat.es_grupo ? 'SO2' : chat.nombre[0].toUpperCase());
+      : (chat.es_grupo ? '👥' : chat.nombre[0].toUpperCase());
 
     row.innerHTML = `
       <div class="avatar">${avatarHtml}</div>
@@ -1570,7 +1676,10 @@ async function accionInfoGrupo() {
   try {
     const res = await fetch(`/api/chats/${chatIdActual}/info`);
     const data = await res.json();
-    const titulo = data.chat.es_grupo ? (data.chat.nombre || 'Grupo SO2 (Distribuido)') : 'Chat Privado';
+    const titulo = data.chat.es_grupo ? (data.chat.nombre || 'Grupo ITP') : 'Chat Privado';
+    const descGrupo = data.chat.es_grupo && data.chat.descripcion
+      ? `<div style="color:#d1d7db; font-size:13px; margin-top:4px;">${escaparHtml(data.chat.descripcion)}</div>`
+      : '';
 
     const miembrosHtml = data.miembros.map(m => {
       const av = m.foto_url ? `<img src="${m.foto_url}">` : m.nombre[0].toUpperCase();
@@ -1578,8 +1687,8 @@ async function accionInfoGrupo() {
         <div style="display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #2a3942;">
           <div class="avatar" style="width:36px; height:36px; font-size:14px;">${av}</div>
           <div>
-            <div style="font-weight:bold; color:#e9edef;">${m.nombre}</div>
-            <div style="font-size:12px; color:#8696a0;">${m.telefono} • ${m.descripcion || ''}</div>
+            <div style="font-weight:bold; color:#e9edef;">${escaparHtml(m.nombre)}</div>
+            <div style="font-size:12px; color:#8696a0;">${escaparHtml(m.telefono)} • ${escaparHtml(m.descripcion || '')}</div>
           </div>
         </div>
       `;
@@ -1587,8 +1696,9 @@ async function accionInfoGrupo() {
 
     contenedor.innerHTML = `
       <div style="background:#111b21; padding:12px; border-radius:8px; margin-bottom:14px;">
-        <div style="color:#00a884; font-weight:bold; font-size:16px;">${titulo}</div>
-        <div style="color:#8696a0; font-size:12px; margin-top:4px;">Nodo conectado: ${data.nodo} • Participantes: ${data.miembros.length}</div>
+        <div style="color:#00a884; font-weight:bold; font-size:16px;">${escaparHtml(titulo)}</div>
+        ${descGrupo}
+        <div style="color:#8696a0; font-size:12px; margin-top:6px;">Nodo conectado: ${escaparHtml(data.nodo)} • Participantes: ${data.miembros.length}</div>
       </div>
       <div style="font-size:12px; color:#00a884; margin-bottom:6px; font-weight:bold;">PARTICIPANTES</div>
       ${miembrosHtml}
