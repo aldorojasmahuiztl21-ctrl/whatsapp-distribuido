@@ -7,6 +7,7 @@ const mysql = require('mysql2/promise');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const nodemailer = require('nodemailer');
 
 const mailTransporter = (process.env.MAIL_HOST && process.env.MAIL_USER && process.env.MAIL_PASS)
@@ -136,6 +137,7 @@ async function verificarEsquemaBD() {
 
     try { await db.query('ALTER TABLE usuarios ADD COLUMN correo VARCHAR(150) NULL'); } catch (_) {}
     try { await db.query('ALTER TABLE usuarios ADD UNIQUE INDEX idx_correo_unico (correo)'); } catch (_) {}
+    try { await db.query('ALTER TABLE usuarios ADD COLUMN password_hash VARCHAR(255) NULL'); } catch (_) {}
     try { await db.query('ALTER TABLE usuarios ADD COLUMN foto_url VARCHAR(255) NULL'); } catch (_) {}
     try { await db.query("ALTER TABLE usuarios ADD COLUMN descripcion VARCHAR(150) DEFAULT '¡Hola! Estoy usando WhatsApp ITP Web.'"); } catch (_) {}
     try { await db.query('ALTER TABLE usuarios ADD UNIQUE INDEX idx_nombre_unico (nombre)'); } catch (_) {}
@@ -228,27 +230,60 @@ function normalizarTelefono(raw) {
   return tel;
 }
 
+function passwordCumplePolitica(password) {
+  if (typeof password !== 'string') return false;
+  return (
+    password.length >= 8 &&
+    /[A-Za-zÁÉÍÓÚáéíóúñÑ]/.test(password) &&
+    /\d/.test(password) &&
+    /[^A-Za-z0-9ÁÉÍÓÚáéíóúñÑ]/.test(password)
+  );
+}
+
+function hashearPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${hash}`;
+}
+
+function verificarPasswordHash(password, storedHash) {
+  if (!storedHash || !storedHash.includes(':')) return false;
+  const [salt, originalHex] = storedHash.split(':');
+  const derivedBuf = crypto.scryptSync(password, salt, 64);
+  const originalBuf = Buffer.from(originalHex, 'hex');
+  if (derivedBuf.length !== originalBuf.length) return false;
+  return crypto.timingSafeEqual(derivedBuf, originalBuf);
+}
+
 app.post('/api/auth/solicitar-codigo', async (req, res) => {
   const nombre = (req.body.nombre || '').trim();
   const correo = (req.body.correo || '').trim().toLowerCase();
   const telefono = normalizarTelefono(req.body.telefono);
+  const password = req.body.password || '';
 
-  if (!nombre || !correo || !telefono) {
-    return res.status(400).json({ error: 'Ingresa tu nombre de usuario, correo electrónico y número telefónico.' });
+  if (!nombre || !correo || !telefono || !password) {
+    return res.status(400).json({ error: 'Ingresa tu nombre de usuario, correo electrónico, número telefónico y contraseña.' });
+  }
+
+  if (!passwordCumplePolitica(password)) {
+    return res.status(400).json({
+      error: 'La contraseña debe tener al menos 8 caracteres e incluir letras, números y un carácter especial.'
+    });
   }
 
   const codigo = Math.floor(100000 + Math.random() * 900000).toString();
+  const passwordHashNuevo = hashearPassword(password);
 
   try {
     const [existentes] = await db.query(
-      'SELECT id, nombre, telefono, correo FROM usuarios WHERE LOWER(nombre) = LOWER(?) OR telefono = ? OR LOWER(correo) = ?',
+      'SELECT id, nombre, telefono, correo, password_hash FROM usuarios WHERE LOWER(nombre) = LOWER(?) OR telefono = ? OR LOWER(correo) = ?',
       [nombre, telefono, correo]
     );
 
     if (existentes.length === 0) {
       await db.query(
-        'INSERT INTO usuarios (telefono, correo, nombre, codigo_verificacion) VALUES (?, ?, ?, ?)',
-        [telefono, correo, nombre, codigo]
+        'INSERT INTO usuarios (telefono, correo, nombre, password_hash, codigo_verificacion) VALUES (?, ?, ?, ?, ?)',
+        [telefono, correo, nombre, passwordHashNuevo, codigo]
       );
     } else if (existentes.length === 1) {
       const usuarioExistente = existentes[0];
@@ -257,7 +292,18 @@ app.post('/api/auth/solicitar-codigo', async (req, res) => {
       const mismoCorreo = (usuarioExistente.correo || '').toLowerCase() === correo;
 
       if (mismoNombre && mismoTelefono && mismoCorreo) {
-        await db.query('UPDATE usuarios SET codigo_verificacion = ? WHERE id = ?', [codigo, usuarioExistente.id]);
+        if (usuarioExistente.password_hash) {
+          const passwordValida = verificarPasswordHash(password, usuarioExistente.password_hash);
+          if (!passwordValida) {
+            return res.status(401).json({ error: 'La contraseña no coincide con esta cuenta.' });
+          }
+          await db.query('UPDATE usuarios SET codigo_verificacion = ? WHERE id = ?', [codigo, usuarioExistente.id]);
+        } else {
+          await db.query(
+            'UPDATE usuarios SET password_hash = ?, codigo_verificacion = ? WHERE id = ?',
+            [passwordHashNuevo, codigo, usuarioExistente.id]
+          );
+        }
       } else if (mismoNombre) {
         return res.status(400).json({ error: 'Ese nombre de usuario ya está ocupado por otra cuenta.' });
       } else if (mismoTelefono) {
@@ -299,6 +345,7 @@ app.post('/api/auth/verificar-codigo', async (req, res) => {
 
     if (rows.length > 0) {
       const usuario = rows[0];
+      delete usuario.password_hash;
       await db.query('UPDATE usuarios SET verificado = TRUE WHERE id = ?', [usuario.id]);
       const [[maxRow]] = await db.query('SELECT COALESCE(MAX(id), 0) AS maxId FROM mensajes WHERE chat_id = 1');
       await db.query(
