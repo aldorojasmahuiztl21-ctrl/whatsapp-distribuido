@@ -37,6 +37,14 @@ body {
   text-align: center;
 }
 
+.auth-logo {
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+  margin: 0 auto 12px;
+  display: block;
+}
+
 .auth-card h2 {
   color: #00a884;
   margin-bottom: 10px;
@@ -369,17 +377,21 @@ body {
   gap: 8px;
 }
 
+.header-itp-logo {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
 .panel-header h2 {
   font-size: 19px;
   font-weight: 600;
 }
 
 .node-badge {
-  font-size: 11px;
-  background: #005c4b;
-  color: #e9edef;
-  padding: 2px 7px;
-  border-radius: 10px;
+  display: none !important;
 }
 
 .icon-btn {
