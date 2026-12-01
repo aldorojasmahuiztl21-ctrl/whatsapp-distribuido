@@ -11,6 +11,7 @@ let estadoTimer = null;
 let estadoInterval = null;
 const usuariosEstadosVistos = new Set();
 let estadoActualEnVisor = null;
+let estadoPausadoPorVistas = false;
 
 const mensajesCache = new Map();
 let mensajeRespondiendo = null;
@@ -27,7 +28,7 @@ window.addEventListener('storage', (event) => {
   if (usuarioActual && event.key === `sesion_activa_user_${usuarioActual.id}`) {
     const tokenNuevo = event.newValue;
     const tokenActual = sessionStorage.getItem('token_pestana_actual');
-    
+
     if (tokenNuevo && tokenNuevo !== tokenActual) {
       alert('Ya has iniciado sesión en una pestaña nueva. Esta sesión se cerrará.');
       usuarioActual = null;
@@ -427,7 +428,7 @@ function actualizarUIUsuario() {
   document.getElementById('profile-name-text').innerText = usuarioActual.nombre;
   document.getElementById('profile-email-text').innerText = usuarioActual.correo || '-';
   document.getElementById('profile-phone-text').innerText = usuarioActual.telefono;
-  document.getElementById('profile-desc-input').value = usuarioActual.descripcion || '¡Hola! Estoy usando WhatsApp Web Distribuido.';
+  document.getElementById('profile-desc-input').value = usuarioActual.descripcion || '¡Hola! Estoy usando WhatsApp ITP Web.';
 }
 
 async function subirFotoPerfil() {
@@ -860,7 +861,7 @@ function accionReenviarPopup() {
 
   const contenedor = document.getElementById('lista-chats-reenvio');
   if (!contenedor) return;
-  
+
   contenedor.innerHTML = '';
   document.getElementById('modal-reenviar-chat').classList.add('active');
 
@@ -1004,7 +1005,7 @@ function renderizarMensaje(data) {
   if (data.replyInfo && data.replyInfo.id) {
     const esAutorPropio = usuarioActual && data.replyInfo.usuarioNombre === usuarioActual.nombre;
     const autorCita = esAutorPropio ? 'You' : escaparHtml(data.replyInfo.usuarioNombre);
-    
+
     let miniMedia = '';
     if (data.replyInfo.archivoUrl) {
       miniMedia = `<div style="font-size:11px; color:#00a884; margin-top:2px;">📷 Archivo multimedia</div>`;
@@ -1397,6 +1398,7 @@ function abrirGrupoEstados(grupo) {
 }
 
 function estadoAnterior() {
+  cerrarModalVistasEstado(false);
   if (estadoIndiceActual > 0) {
     estadoIndiceActual--;
     reproducirEstadoActual();
@@ -1406,6 +1408,7 @@ function estadoAnterior() {
 }
 
 function estadoSiguiente() {
+  cerrarModalVistasEstado(false);
   if (estadoIndiceActual + 1 < estadosGrupoActual.length) {
     estadoIndiceActual++;
     reproducirEstadoActual();
@@ -1424,14 +1427,15 @@ function iniciarTemporizadorFijoEstado(duracionMs, fillEl) {
   const intervalo = 100;
 
   estadoInterval = setInterval(() => {
+    if (estadoPausadoPorVistas) return;
     transcurrido += intervalo;
     const porcentaje = Math.min((transcurrido / duracionMs) * 100, 100);
     if (fillEl) fillEl.style.width = `${porcentaje}%`;
+    if (transcurrido >= duracionMs) {
+      limpiarTemporizadoresEstado();
+      estadoSiguiente();
+    }
   }, intervalo);
-
-  estadoTimer = setTimeout(() => {
-    estadoSiguiente();
-  }, duracionMs);
 }
 
 async function registrarVistaEstado(estadoId) {
@@ -1470,24 +1474,49 @@ async function actualizarContadorVistas(estadoId) {
   }
 }
 
+function cerrarModalVistasEstado(reanudarVideo = true) {
+  const popover = document.getElementById('modal-lista-vistas');
+  if (popover) popover.classList.remove('active');
+  estadoPausadoPorVistas = false;
+
+  if (reanudarVideo) {
+    const videoEl = document.getElementById('status-video-player');
+    if (videoEl && videoEl.paused) {
+      videoEl.play().catch(() => {});
+    }
+  }
+}
+
 async function abrirModalVistasEstado() {
+  const popover = document.getElementById('modal-lista-vistas');
+  if (popover && popover.classList.contains('active')) {
+    cerrarModalVistasEstado();
+    return;
+  }
+
   const viewsBar = document.getElementById('status-views-bar');
-  const estadoId = (estadosGrupoActual[estadoIndiceActual] && estadosGrupoActual[estadoIndiceActual].id) || 
-                   viewsBar.getAttribute('data-estado-id') || 
+  const estadoId = (estadosGrupoActual[estadoIndiceActual] && estadosGrupoActual[estadoIndiceActual].id) ||
+                   viewsBar.getAttribute('data-estado-id') ||
                    (estadoActualEnVisor && estadoActualEnVisor.id);
 
   if (!estadoId || estadoId === 'undefined') return;
 
+  estadoPausadoPorVistas = true;
+  const videoEl = document.getElementById('status-video-player');
+  if (videoEl && !videoEl.paused) {
+    videoEl.pause();
+  }
+
   const contenedor = document.getElementById('lista-vistas-contenido');
-  contenedor.innerHTML = '<p style="color:#8696a0;">Cargando vistas...</p>';
-  document.getElementById('modal-lista-vistas').classList.add('active');
+  contenedor.innerHTML = '<p style="color:#8696a0; padding:8px;">Cargando vistas...</p>';
+  popover.classList.add('active');
 
   try {
     const res = await fetch(`/api/estados/${estadoId}/vistas`);
     const vistas = await res.json();
 
     if (vistas.length === 0) {
-      contenedor.innerHTML = '<p style="color:#8696a0; text-align:center; padding:20px;">Nadie ha visto este estado todavía.</p>';
+      contenedor.innerHTML = '<p style="color:#8696a0; text-align:center; padding:16px;">Nadie ha visto este estado todavía.</p>';
       return;
     }
 
@@ -1495,7 +1524,7 @@ async function abrirModalVistasEstado() {
       const av = v.foto_url ? `<img src="${v.foto_url}">` : v.nombre[0].toUpperCase();
       const horaVisto = new Date(v.visto_en).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       return `
-        <div style="display:flex; align-items:center; gap:12px; padding:10px 0; border-bottom:1px solid #2a3942;">
+        <div style="display:flex; align-items:center; gap:12px; padding:10px 4px; border-bottom:1px solid #2a3942;">
           <div class="avatar" style="width:38px; height:38px; font-size:14px;">${av}</div>
           <div style="flex:1;">
             <div style="font-weight:bold; color:#e9edef;">${escaparHtml(v.nombre)}</div>
@@ -1505,12 +1534,13 @@ async function abrirModalVistasEstado() {
       `;
     }).join('');
   } catch (err) {
-    contenedor.innerHTML = '<p style="color:#f15c6d;">No se pudo cargar la lista de vistas.</p>';
+    contenedor.innerHTML = '<p style="color:#f15c6d; padding:8px;">No se pudo cargar la lista de vistas.</p>';
   }
 }
 
 function reproducirEstadoActual() {
   limpiarTemporizadoresEstado();
+  cerrarModalVistasEstado(false);
 
   const est = estadosGrupoActual[estadoIndiceActual];
   if (!est) {
@@ -1640,6 +1670,7 @@ async function responderEstadoTexto(textoRespuesta) {
 
 function cerrarVisorEstado() {
   limpiarTemporizadoresEstado();
+  cerrarModalVistasEstado(false);
   estadosGrupoActual = [];
   estadoIndiceActual = 0;
   estadoActualEnVisor = null;
@@ -1698,7 +1729,7 @@ async function accionInfoGrupo() {
       <div style="background:#111b21; padding:12px; border-radius:8px; margin-bottom:14px;">
         <div style="color:#00a884; font-weight:bold; font-size:16px;">${escaparHtml(titulo)}</div>
         ${descGrupo}
-        <div style="color:#8696a0; font-size:12px; margin-top:6px;">Nodo conectado: ${escaparHtml(data.nodo)} • Participantes: ${data.miembros.length}</div>
+        <div style="color:#8696a0; font-size:12px; margin-top:6px;">Participantes: ${data.miembros.length}</div>
       </div>
       <div style="font-size:12px; color:#00a884; margin-bottom:6px; font-weight:bold;">PARTICIPANTES</div>
       ${miembrosHtml}
@@ -1778,7 +1809,8 @@ function switchTab(tab) {
 }
 
 function cerrarModal(id) {
-  document.getElementById(id).classList.remove('active');
+  const el = document.getElementById(id);
+  if (el) el.classList.remove('active');
 }
 
 function toggleEmojiPicker(e) {

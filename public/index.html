@@ -272,9 +272,19 @@
         <button class="status-close-btn" onclick="cerrarVisorEstado()">✕</button>
       </div>
 
-      <div id="status-card-body" class="status-card-body">
+      <div class="status-stage">
+        <div id="status-card-body" class="status-card-body"></div>
         <div class="status-nav-zone status-nav-prev" onclick="estadoAnterior()"></div>
         <div class="status-nav-zone status-nav-next" onclick="estadoSiguiente()"></div>
+
+        <!-- LISTA DE VISTAS ENCIMADA SOBRE EL ESTADO -->
+        <div id="modal-lista-vistas" class="status-views-popover" onclick="event.stopPropagation()">
+          <div class="status-views-popover-header">
+            <h4>Visto por</h4>
+            <button type="button" class="close-btn" onclick="cerrarModalVistasEstado()">✕</button>
+          </div>
+          <div id="lista-vistas-contenido" class="modal-list"></div>
+        </div>
       </div>
 
       <div id="status-views-bar" class="status-views-bar" style="display:none;" onclick="abrirModalVistasEstado()">
@@ -386,16 +396,6 @@
         <button class="close-btn" onclick="cerrarModal('modal-archivos-chat')">✕</button>
       </div>
       <div id="archivos-chat-contenido" class="modal-list"></div>
-    </div>
-  </div>
-
-  <div id="modal-lista-vistas" class="modal-backdrop">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3>Visto por</h3>
-        <button class="close-btn" onclick="cerrarModal('modal-lista-vistas')">✕</button>
-      </div>
-      <div id="lista-vistas-contenido" class="modal-list"></div>
     </div>
   </div>
 
