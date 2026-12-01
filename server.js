@@ -93,6 +93,108 @@ async function enviarCorreoVerificacion({ to, nombre, codigo }) {
   throw new Error('No hay servicio de correo configurado');
 }
 
+// --- CIFRADO AES-256-GCM PARA MENSAJES Y ARCHIVOS (IMÁGENES, AUDIOS, DOCS) ---
+const ENC_SECRET = process.env.CHAT_ENCRYPTION_KEY || 'whatsapp-itp-web-clave-dev-cambiar-en-prod';
+const ENC_KEY = crypto.createHash('sha256').update(String(ENC_SECRET)).digest(); // 32 bytes
+const ENC_PREFIX = 'enc:v1:';
+const ENC_DIR = path.join(__dirname, 'storage_encrypted');
+const META_PATH = path.join(ENC_DIR, 'media_meta.json');
+
+if (!fs.existsSync(ENC_DIR)) {
+  fs.mkdirSync(ENC_DIR, { recursive: true });
+}
+
+function cargarMetaArchivos() {
+  try {
+    if (!fs.existsSync(META_PATH)) return {};
+    return JSON.parse(fs.readFileSync(META_PATH, 'utf8'));
+  } catch (_) {
+    return {};
+  }
+}
+
+function guardarMetaArchivo(encName, meta) {
+  const actual = cargarMetaArchivos();
+  actual[encName] = meta;
+  fs.writeFileSync(META_PATH, JSON.stringify(actual, null, 2), 'utf8');
+}
+
+function cifrarTexto(texto) {
+  if (texto === null || texto === undefined || texto === '') return texto;
+  const str = String(texto);
+  if (str.startsWith(ENC_PREFIX)) return str;
+
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', ENC_KEY, iv);
+  const encrypted = Buffer.concat([cipher.update(str, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+
+  return `${ENC_PREFIX}${iv.toString('base64')}:${authTag.toString('base64')}:${encrypted.toString('base64')}`;
+}
+
+function descifrarTexto(valor) {
+  if (valor === null || valor === undefined || valor === '') return valor;
+  const str = String(valor);
+  if (!str.startsWith(ENC_PREFIX)) return str;
+
+  try {
+    const sinPrefijo = str.slice(ENC_PREFIX.length);
+    const partes = sinPrefijo.split(':');
+    if (partes.length !== 3) return str;
+
+    const iv = Buffer.from(partes[0], 'base64');
+    const authTag = Buffer.from(partes[1], 'base64');
+    const encrypted = Buffer.from(partes[2], 'base64');
+
+    const decipher = crypto.createDecipheriv('aes-256-gcm', ENC_KEY, iv);
+    decipher.setAuthTag(authTag);
+
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+  } catch (_) {
+    return '[Mensaje no descifrable]';
+  }
+}
+
+function cifrarBufferArchivo(plainBuffer) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', ENC_KEY, iv);
+  const encrypted = Buffer.concat([cipher.update(plainBuffer), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+
+  // Formato binario: [12 bytes IV][16 bytes AuthTag][N bytes ciphertext]
+  return Buffer.concat([iv, authTag, encrypted]);
+}
+
+function descifrarBufferArchivo(encBuffer) {
+  const iv = encBuffer.subarray(0, 12);
+  const authTag = encBuffer.subarray(12, 28);
+  const encrypted = encBuffer.subarray(28);
+
+  const decipher = crypto.createDecipheriv('aes-256-gcm', ENC_KEY, iv);
+  decipher.setAuthTag(authTag);
+
+  return Buffer.concat([decipher.update(encrypted), decipher.final()]);
+}
+
+function guardarArchivoCifradoDesdeSubida(file) {
+  const plainBuffer = fs.readFileSync(file.path);
+  const cipherBuffer = cifrarBufferArchivo(plainBuffer);
+
+  const encFilename = `${file.filename}.enc`;
+  const encFullPath = path.join(ENC_DIR, encFilename);
+  fs.writeFileSync(encFullPath, cipherBuffer);
+
+  try { fs.unlinkSync(file.path); } catch (_) {}
+
+  guardarMetaArchivo(encFilename, {
+    originalName: file.originalname,
+    mimetype: file.mimetype || 'application/octet-stream',
+    creadoEn: new Date().toISOString()
+  });
+
+  return `/api/media/${encodeURIComponent(encFilename)}`;
+}
+
 const PUERTO = process.env.PORT || process.argv[2] || 5001;
 const NOMBRE_NODO = `Nodo-${PUERTO}`;
 
@@ -160,7 +262,7 @@ const io = new Server(server);
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    const dir = path.join(__dirname, 'public', 'uploads');
+    const dir = path.join(__dirname, 'storage_temp');
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     cb(null, dir);
   },
@@ -171,6 +273,38 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage });
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Endpoint para servir archivos, imágenes y audios descifrados bajo demanda
+app.get('/api/media/:encName', (req, res) => {
+  const safeName = path.basename(req.params.encName || '');
+  if (!safeName.endsWith('.enc')) {
+    return res.status(400).json({ error: 'Archivo inválido' });
+  }
+
+  const fullPath = path.join(ENC_DIR, safeName);
+  if (!fs.existsSync(fullPath)) {
+    return res.status(404).json({ error: 'Archivo no encontrado' });
+  }
+
+  try {
+    const metaMap = cargarMetaArchivos();
+    const meta = metaMap[safeName] || {
+      originalName: safeName.replace(/\.enc$/, ''),
+      mimetype: 'application/octet-stream'
+    };
+
+    const cipherBuffer = fs.readFileSync(fullPath);
+    const plainBuffer = descifrarBufferArchivo(cipherBuffer);
+
+    res.setHeader('Content-Type', meta.mimetype);
+    res.setHeader('Content-Length', plainBuffer.length);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(plainBuffer);
+  } catch (err) {
+    console.error('Error descifrando archivo:', err.message);
+    res.status(500).json({ error: 'No se pudo descifrar el archivo' });
+  }
+});
 
 const REDIS_URL = process.env.REDIS_URL;
 const REDIS_HOST = process.env.REDIS_HOST || '127.0.0.1';
@@ -203,7 +337,14 @@ sub.on('message', (channel, messageStr) => {
   try {
     const data = JSON.parse(messageStr);
     if (channel === 'canal_whatsapp_distribuido') {
-      io.to(`chat_${data.chatId}`).emit('mensaje_recibido', data);
+      const payloadVisible = {
+        ...data,
+        texto: descifrarTexto(data.texto),
+        replyInfo: data.replyInfo
+          ? { ...data.replyInfo, textoResumen: descifrarTexto(data.replyInfo.textoResumen) }
+          : null
+      };
+      io.to(`chat_${data.chatId}`).emit('mensaje_recibido', payloadVisible);
       io.emit('actualizar_lista_chats', { chatId: data.chatId });
     } else if (channel === 'canal_eventos_whatsapp') {
       if (data.tipo === 'chat_vaciado') {
@@ -365,7 +506,7 @@ app.post('/api/perfil/foto', upload.single('foto'), async (req, res) => {
   const { usuarioId } = req.body;
   if (!req.file || !usuarioId) return res.status(400).json({ error: 'Falta archivo o usuario' });
 
-  const fotoUrl = `/uploads/${req.file.filename}`;
+  const fotoUrl = guardarArchivoCifradoDesdeSubida(req.file);
   try {
     await db.query('UPDATE usuarios SET foto_url = ? WHERE id = ?', [fotoUrl, usuarioId]);
     res.json({ status: 'ok', fotoUrl });
@@ -427,7 +568,7 @@ app.get('/api/usuarios/:usuarioId/chats', async (req, res) => {
 
     const resultado = [];
     for (const chat of chats) {
-      let textoPreview = chat.ultimoMensaje;
+      let textoPreview = descifrarTexto(chat.ultimoMensaje);
       if (!textoPreview && chat.ultimoArchivo) {
         textoPreview = formatearPreviewArchivo(chat.ultimoTipoArchivo);
       }
@@ -559,11 +700,21 @@ app.get('/api/chats/:chatId/archivos', async (req, res) => {
       `SELECT m.id, m.contenido, m.archivo_url, m.tipo_archivo, m.enviado_en, u.nombre AS usuarioNombre
        FROM mensajes m
        JOIN usuarios u ON m.usuario_id = u.id
-       WHERE m.chat_id = ? AND (m.archivo_url IS NOT NULL OR m.contenido LIKE '%http://%' OR m.contenido LIKE '%https://%')
+       WHERE m.chat_id = ? AND m.archivo_url IS NOT NULL
        ORDER BY m.enviado_en DESC`,
       [req.params.chatId]
     );
-    res.json(rows);
+    const metaMap = cargarMetaArchivos();
+    const formateados = rows.map(it => {
+      const encName = it.archivo_url ? path.basename(decodeURIComponent(it.archivo_url)) : '';
+      const nombreReal = metaMap[encName]?.originalName || encName.replace(/\.enc$/, '') || 'Archivo';
+      return {
+        ...it,
+        contenido: descifrarTexto(it.contenido),
+        nombreOriginal: nombreReal
+      };
+    });
+    res.json(formateados);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -600,7 +751,13 @@ app.get('/api/chats/:chatId/mensajes', async (req, res) => {
       [req.params.chatId]
     );
 
-    res.json(rows);
+    const descifrados = rows.map(msg => ({
+      ...msg,
+      contenido: descifrarTexto(msg.contenido),
+      replyTexto: descifrarTexto(msg.replyTexto)
+    }));
+
+    res.json(descifrados);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -608,21 +765,35 @@ app.get('/api/chats/:chatId/mensajes', async (req, res) => {
 
 app.post('/api/upload', upload.single('file'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Sin archivo' });
-  res.json({ url: `/uploads/${req.file.filename}`, mimetype: req.file.mimetype });
+  try {
+    const urlCifrada = guardarArchivoCifradoDesdeSubida(req.file);
+    res.json({
+      url: urlCifrada,
+      mimetype: req.file.mimetype,
+      originalName: req.file.originalname
+    });
+  } catch (err) {
+    console.error('Error cifrando archivo subido:', err.message);
+    res.status(500).json({ error: 'Error al cifrar archivo' });
+  }
 });
 
 app.post('/api/estados', upload.single('file'), async (req, res) => {
   const { usuarioId, texto, colorFondo } = req.body;
-  const archivoUrl = req.file ? `/uploads/${req.file.filename}` : null;
+  let archivoUrl = null;
 
-  if (!usuarioId || (!texto && !archivoUrl)) {
+  if (!usuarioId || (!texto && !req.file)) {
     return res.status(400).json({ error: 'Agrega un texto o una imagen/video.' });
   }
 
   try {
+    if (req.file) {
+      archivoUrl = guardarArchivoCifradoDesdeSubida(req.file);
+    }
+    const textoCifrado = texto ? cifrarTexto(texto) : '';
     await db.query(
       'INSERT INTO estados (usuario_id, contenido, color_fondo, archivo_url) VALUES (?, ?, ?, ?)',
-      [usuarioId, texto || '', colorFondo || '#005c4b', archivoUrl]
+      [usuarioId, textoCifrado, colorFondo || '#005c4b', archivoUrl]
     );
     res.json({ status: 'ok' });
   } catch (err) {
@@ -639,7 +810,11 @@ app.get('/api/estados', async (req, res) => {
        WHERE e.creado_en >= NOW() - INTERVAL 24 HOUR 
        ORDER BY e.creado_en ASC`
     );
-    res.json(rows);
+    const descifrados = rows.map(e => ({
+      ...e,
+      contenido: descifrarTexto(e.contenido)
+    }));
+    res.json(descifrados);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -705,6 +880,16 @@ io.on('connection', (socket) => {
 
   socket.on('nuevo_mensaje', async (data) => {
     const respuestaAId = data.respuestaAId ? Number(data.respuestaAId) : null;
+    const textoPlano = data.texto || '';
+    const textoCifrado = textoPlano ? cifrarTexto(textoPlano) : '';
+
+    const replyInfoCifrado = data.replyInfo
+      ? {
+          ...data.replyInfo,
+          textoResumen: data.replyInfo.textoResumen ? cifrarTexto(data.replyInfo.textoResumen) : data.replyInfo.textoResumen
+        }
+      : null;
+
     const payload = {
       id: null,
       chatId: Number(data.chatId) || 1,
@@ -712,11 +897,11 @@ io.on('connection', (socket) => {
       usuarioNombre: data.usuarioNombre,
       usuarioFoto: data.usuarioFoto || null,
       telefono: data.telefono,
-      texto: data.texto || '',
+      texto: textoCifrado,
       archivoUrl: data.archivoUrl || null,
       tipoArchivo: data.tipoArchivo || null,
       respuestaAId,
-      replyInfo: data.replyInfo || null,
+      replyInfo: replyInfoCifrado,
       leido: false,
       nodoOrigen: NOMBRE_NODO,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
