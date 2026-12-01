@@ -784,7 +784,8 @@ function renderizarMensaje(data) {
     } else if (mime.startsWith('audio/')) {
       mediaHtml = `<div class="audio-box"><audio controls src="${data.archivoUrl}"></audio></div>`;
     } else {
-      const nombreArchivo = data.archivoUrl.split('_').slice(2).join('_') || 'Documento adjunto';
+      const rawSegment = decodeURIComponent(data.archivoUrl.split('/').pop() || '').replace(/\.enc$/, '');
+      const nombreArchivo = rawSegment.split('_').slice(2).join('_') || 'Documento adjunto';
       mediaHtml = `
         <div class="media-box">
           <a href="${data.archivoUrl}" target="_blank">
@@ -1476,12 +1477,12 @@ async function accionVerArchivos() {
     contenedor.innerHTML = items.map(it => {
       const fecha = new Date(it.enviado_en).toLocaleString();
       if (it.archivo_url) {
-        const nombre = it.archivo_url.split('_').slice(2).join('_') || 'Archivo';
+        const nombre = it.nombreOriginal || 'Archivo';
         return `
           <div style="padding:10px; background:#111b21; border-radius:8px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
             <div style="overflow:hidden; padding-right:8px;">
-              <div style="color:#e9edef; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">📎 ${nombre}</div>
-              <div style="font-size:11px; color:#8696a0;">Por ${it.usuarioNombre} • ${fecha}</div>
+              <div style="color:#e9edef; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">📎 ${escaparHtml(nombre)}</div>
+              <div style="font-size:11px; color:#8696a0;">Por ${escaparHtml(it.usuarioNombre)} • ${fecha}</div>
             </div>
             <a href="${it.archivo_url}" target="_blank" style="color:#00a884; text-decoration:none; font-weight:bold;">Abrir</a>
           </div>
@@ -1489,8 +1490,8 @@ async function accionVerArchivos() {
       } else {
         return `
           <div style="padding:10px; background:#111b21; border-radius:8px; margin-bottom:8px;">
-            <div style="color:#53bdeb; word-break:break-all;">🔗 ${it.contenido}</div>
-            <div style="font-size:11px; color:#8696a0; margin-top:4px;">Por ${it.usuarioNombre} • ${fecha}</div>
+            <div style="color:#53bdeb; word-break:break-all;">🔗 ${escaparHtml(it.contenido)}</div>
+            <div style="font-size:11px; color:#8696a0; margin-top:4px;">Por ${escaparHtml(it.usuarioNombre)} • ${fecha}</div>
           </div>
         `;
       }
