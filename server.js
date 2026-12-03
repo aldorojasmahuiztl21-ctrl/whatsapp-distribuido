@@ -271,8 +271,6 @@ async function verificarEsquemaBD() {
     try { await db.query('ALTER TABLE mensajes ADD COLUMN leido BOOLEAN DEFAULT FALSE'); } catch (_) {}
     try { await db.query('ALTER TABLE mensajes ADD COLUMN respuesta_a_id INT NULL'); } catch (_) {}
     try { await db.query("ALTER TABLE estados ADD COLUMN color_fondo VARCHAR(20) DEFAULT '#005c4b'"); } catch (_) {}
-    await db.query("INSERT IGNORE INTO chats (id, nombre, es_grupo) VALUES (1, 'Grupo ITP', TRUE)");
-    await db.query("UPDATE chats SET nombre = 'Grupo ITP' WHERE id = 1 AND nombre = 'Grupo SO2 (Distribuido)'");
   } catch (err) {
     console.error('Aviso verificando esquema BD:', err.message);
   }
@@ -513,11 +511,6 @@ app.post('/api/auth/verificar-codigo', async (req, res) => {
       delete usuario.reset_codigo;
       delete usuario.reset_expira_en;
       await db.query('UPDATE usuarios SET verificado = TRUE WHERE id = ?', [usuario.id]);
-      const [[maxRow]] = await db.query('SELECT COALESCE(MAX(id), 0) AS maxId FROM mensajes WHERE chat_id = 1');
-      await db.query(
-        'INSERT IGNORE INTO chat_miembros (chat_id, usuario_id, ultimo_leido_id) VALUES (1, ?, ?)',
-        [usuario.id, maxRow.maxId]
-      );
       res.json({ status: 'ok', usuario });
     } else {
       res.status(400).json({ error: 'Código de verificación incorrecto.' });
@@ -694,7 +687,7 @@ app.get('/api/usuarios/:usuarioId/chats', async (req, res) => {
 
         resultado.push({
           id: chat.id,
-          nombre: chat.nombre || 'Grupo ITP',
+          nombre: chat.nombre || 'Grupo',
           descripcion: chat.descripcion || '',
           es_grupo: true,
           foto_url: chat.foto_url || null,
@@ -1043,10 +1036,12 @@ io.on('connection', (socket) => {
   });
 
   socket.on('join_chat', (chatId) => {
+    if (!chatId) return;
     socket.join(`chat_${chatId}`);
   });
 
   socket.on('nuevo_mensaje', async (data) => {
+    if (!data.chatId) return;
     const respuestaAId = data.respuestaAId ? Number(data.respuestaAId) : null;
     const textoPlano = data.texto || '';
     const textoCifrado = textoPlano ? cifrarTexto(textoPlano) : '';
@@ -1060,7 +1055,7 @@ io.on('connection', (socket) => {
 
     const payload = {
       id: null,
-      chatId: Number(data.chatId) || 1,
+      chatId: Number(data.chatId),
       usuarioId: Number(data.usuarioId),
       usuarioNombre: data.usuarioNombre,
       usuarioFoto: data.usuarioFoto || null,

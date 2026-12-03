@@ -3,20 +3,28 @@ USE whatsapp_db;
 
 CREATE TABLE IF NOT EXISTS usuarios (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    telefono VARCHAR(20) UNIQUE NOT NULL,
+    telefono VARCHAR(25) UNIQUE NOT NULL,
+    correo VARCHAR(150) UNIQUE NULL,
     nombre VARCHAR(100) UNIQUE NOT NULL,
+    password_hash VARCHAR(255) NULL,
     foto_url VARCHAR(255) NULL,
-    descripcion VARCHAR(150) DEFAULT '¡Hola! Estoy usando WhatsApp Web Distribuido.',
-    codigo_verificacion VARCHAR(6) NULL,
+    descripcion VARCHAR(150) DEFAULT '¡Hola! Estoy usando WhatsApp ITP Web.',
+    codigo_verificacion VARCHAR(10) NULL,
     verificado BOOLEAN DEFAULT FALSE,
+    reset_codigo VARCHAR(10) NULL,
+    reset_expira_en DATETIME NULL,
     creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS chats (
     id INT AUTO_INCREMENT PRIMARY KEY,
     nombre VARCHAR(100) NULL,
+    foto_url VARCHAR(255) NULL,
+    descripcion VARCHAR(200) NULL,
     es_grupo BOOLEAN DEFAULT FALSE,
-    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    creado_por INT NULL,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_chat_creador FOREIGN KEY (creado_por) REFERENCES usuarios(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS chat_miembros (
@@ -65,14 +73,11 @@ CREATE TABLE IF NOT EXISTS estados (
 );
 
 CREATE TABLE IF NOT EXISTS estado_vistas (
-  estado_id INT NOT NULL,
-  usuario_id INT NOT NULL,
-  visto_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (estado_id, usuario_id),
-  FOREIGN KEY (estado_id) REFERENCES estados(id) ON DELETE CASCADE,
-  FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE
+    estado_id INT NOT NULL,
+    usuario_id INT NOT NULL,
+    visto_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (estado_id, usuario_id),
+    FOREIGN KEY (estado_id) REFERENCES estados(id) ON DELETE CASCADE,
+    FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE
 );
-
-INSERT IGNORE INTO chats (id, nombre, es_grupo) VALUES (1, 'Grupo SO2 (Distribuido)', TRUE);
-
 
