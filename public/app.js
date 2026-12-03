@@ -1,6 +1,6 @@
 let socket = null;
 let usuarioActual = null;
-let chatIdActual = 1;
+let chatIdActual = null;
 let chatsUsuario = [];
 let usuariosRegistradosCache = [];
 let colorEstadoSeleccionado = '#005c4b';
@@ -52,7 +52,7 @@ function inicializarSocket() {
   socket.emit('registrar_sesion', usuarioActual.id);
 
   socket.on('mensaje_recibido', async data => {
-    const esChatAbierto = Number(data.chatId) === Number(chatIdActual);
+    const esChatAbierto = chatIdActual !== null && Number(data.chatId) === Number(chatIdActual);
     const esDeOtro = usuarioActual && Number(data.usuarioId) !== Number(usuarioActual.id);
 
     if (esChatAbierto) {
@@ -66,7 +66,7 @@ function inicializarSocket() {
   });
 
   socket.on('mensajes_leidos', data => {
-    if (Number(data.chatId) === Number(chatIdActual)) {
+    if (chatIdActual !== null && Number(data.chatId) === Number(chatIdActual)) {
       document.querySelectorAll('#chat-box .check-mark').forEach(el => {
         el.classList.add('read');
       });
@@ -78,7 +78,7 @@ function inicializarSocket() {
   });
 
   socket.on('chat_vaciado', data => {
-    if (Number(data.chatId) === Number(chatIdActual)) {
+    if (chatIdActual !== null && Number(data.chatId) === Number(chatIdActual)) {
       document.getElementById('chat-box').innerHTML = '';
       mensajesCache.clear();
     }
@@ -382,7 +382,11 @@ async function verificarCodigo() {
       inicializarSocket();
       actualizarUIUsuario();
       await cargarListaChats();
-      await seleccionarChat(1);
+      if (chatsUsuario.length > 0) {
+        await seleccionarChat(chatsUsuario[0].id);
+      } else {
+        limpiarVistaChatVacia();
+      }
       cargarEstados();
     } else {
       errorBox.innerText = data.error || 'Código inválido.';
@@ -510,9 +514,14 @@ function renderizarListaChats(lista) {
   const contenedor = document.getElementById('lista-chats');
   contenedor.innerHTML = '';
 
+  if (lista.length === 0) {
+    contenedor.innerHTML = '<div style="padding:20px; text-align:center; color:#8696a0; font-size:13px;">No tienes chats todavía. Inicia uno nuevo con + o 👥.</div>';
+    return;
+  }
+
   lista.forEach(chat => {
     const item = document.createElement('div');
-    item.className = `list-item ${Number(chat.id) === Number(chatIdActual) ? 'active' : ''}`;
+    item.className = `list-item ${chatIdActual !== null && Number(chat.id) === Number(chatIdActual) ? 'active' : ''}`;
     item.onclick = () => seleccionarChat(chat.id);
 
     const avatarHtml = chat.foto_url
@@ -557,6 +566,15 @@ async function marcarChatComoLeido(chatId) {
   } catch (err) {
     console.error('Error marcando leído:', err);
   }
+}
+
+function limpiarVistaChatVacia() {
+  chatIdActual = null;
+  document.getElementById('chat-header-nombre').innerText = 'WhatsApp ITP Web';
+  document.getElementById('chat-header-sub').innerText = 'Selecciona o inicia una conversación';
+  document.getElementById('chat-header-avatar').innerText = '💬';
+  document.getElementById('chat-box').innerHTML = '';
+  mensajesCache.clear();
 }
 
 async function seleccionarChat(id) {
@@ -945,6 +963,7 @@ function scrollToMensaje(msgId) {
 }
 
 async function cargarHistorial() {
+  if (!chatIdActual) return;
   try {
     const res = await fetch(`/api/chats/${chatIdActual}/mensajes`);
     const mensajes = await res.json();
@@ -1064,6 +1083,7 @@ function renderizarMensaje(data) {
 }
 
 function enviarMensaje() {
+  if (!chatIdActual) return;
   const input = document.getElementById('mensaje');
   if (input.value.trim() !== '' && usuarioActual && socket) {
     socket.emit('nuevo_mensaje', {
@@ -1083,7 +1103,10 @@ function enviarMensaje() {
 
 async function subirArchivo() {
   const fileInput = document.getElementById('fileInput');
-  if (fileInput.files.length === 0 || !usuarioActual) return;
+  if (!chatIdActual || fileInput.files.length === 0 || !usuarioActual) {
+    fileInput.value = '';
+    return;
+  }
 
   const formData = new FormData();
   formData.append('file', fileInput.files[0]);
@@ -1116,7 +1139,7 @@ async function subirArchivo() {
 // --- NOTAS DE VOZ ---
 
 async function iniciarGrabacionAudio() {
-  if (!usuarioActual) return;
+  if (!usuarioActual || !chatIdActual) return;
   if (mediaRecorder && mediaRecorder.state === 'recording') return;
 
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -1141,7 +1164,7 @@ async function iniciarGrabacionAudio() {
       if (audioStream) audioStream.getTracks().forEach(t => t.stop());
       clearInterval(recordingInterval);
 
-      if (!enviarAlDetener || audioChunks.length === 0) return;
+      if (!enviarAlDetener || audioChunks.length === 0 || !chatIdActual) return;
 
       const audioBlob = new Blob(audioChunks, { type: mimeType });
       const formData = new FormData();
@@ -1700,6 +1723,7 @@ function toggleMenuTresPuntos(e) {
 
 async function accionInfoGrupo() {
   document.getElementById('menu-dropdown').style.display = 'none';
+  if (!chatIdActual) return;
   const contenedor = document.getElementById('info-chat-contenido');
   contenedor.innerHTML = '<p style="color:#8696a0;">Cargando información...</p>';
   document.getElementById('modal-info-chat').classList.add('active');
@@ -1707,7 +1731,7 @@ async function accionInfoGrupo() {
   try {
     const res = await fetch(`/api/chats/${chatIdActual}/info`);
     const data = await res.json();
-    const titulo = data.chat.es_grupo ? (data.chat.nombre || 'Grupo ITP') : 'Chat Privado';
+    const titulo = data.chat.es_grupo ? (data.chat.nombre || 'Grupo') : 'Chat Privado';
     const descGrupo = data.chat.es_grupo && data.chat.descripcion
       ? `<div style="color:#d1d7db; font-size:13px; margin-top:4px;">${escaparHtml(data.chat.descripcion)}</div>`
       : '';
@@ -1741,6 +1765,7 @@ async function accionInfoGrupo() {
 
 async function accionVerArchivos() {
   document.getElementById('menu-dropdown').style.display = 'none';
+  if (!chatIdActual) return;
   const contenedor = document.getElementById('archivos-chat-contenido');
   contenedor.innerHTML = '<p style="color:#8696a0;">Buscando archivos...</p>';
   document.getElementById('modal-archivos-chat').classList.add('active');
@@ -1783,6 +1808,7 @@ async function accionVerArchivos() {
 
 async function accionVaciarChat() {
   document.getElementById('menu-dropdown').style.display = 'none';
+  if (!chatIdActual) return;
   try {
     const res = await fetch(`/api/chats/${chatIdActual}/mensajes`, { method: 'DELETE' });
     if (res.ok) {
